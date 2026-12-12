@@ -58,6 +58,40 @@ assert.ok(labels.has('MA20') && labels.has('CPU 负载') && labels.has('营收�
 PT.drawCores(ctx, { x: 0, y: 0, w: 400, h: 150 }, { connected: true, tick: {} });
 assert.equal(depth, 0, 'Unbalanced Canvas save');
 
+// Use font-sensitive metrics: the renderer must measure the number before
+// switching to the smaller unit font or restoring the caller's font.
+const lines = [];
+const fonts = [];
+const layout = {
+  ...ctx, font: '10px sans-serif',
+  save() { fonts.push(this.font); },
+  restore() { this.font = fonts.pop(); },
+  measureText(text) { return { width: String(text).length * Number(this.font.match(/(\d+)px/)[1]) }; },
+  fillText(text, x, y) { lines.push({ text, x, y, width: this.measureText(text).width }); },
+};
+const metric = { code: 'test', value: 3.25, unit: 'GHz' };
+const book = Array.from({ length: 24 }, (_, i) => ({ name: 'fixture-' + i, cpu: 24 - i, mem: 64 }));
+const state = { demo: { metrics: [metric], selected: metric, book } };
+const rect = { x: 0, y: 0, w: 400, h: 110 };
+for (const draw of [PT.drawIndexCards, PT.drawInstrument]) {
+  lines.length = 0;
+  draw(layout, rect, state, [metric.code]);
+  const value = lines.find(line => line.text === '3.25');
+  const unit = lines.find(line => line.text === 'GHz');
+  assert.ok(unit.x >= value.x + value.width + 4, 'Unit overlaps the value');
+}
+for (const [draw, height, spacing] of [[PT.drawBook, 110, 26], [PT.drawProcTable, 218, 16]]) {
+  lines.length = 0;
+  draw(layout, { ...rect, h: height }, state);
+  const names = lines.filter(line => line.text.startsWith('fixture-'));
+  assert.ok(names.length >= 2);
+  for (let i = 1; i < names.length; i++) {
+    assert.ok(names[i].y - names[i - 1].y >= spacing, 'Process rows overlap');
+  }
+  assert.ok(names.at(-1).y < height, 'Last row below card');
+}
+assert.equal(fonts.length, 0);
+
 // This is a source-level check, not a test of the running Windows service.
 assert.match(read('PerfTicker/Bridge.cs'), /new TcpListener\(IPAddress\.Loopback,/);
 console.log('[OK] Wallpaper assets, offline frames, formatters, and bridge source checked.');

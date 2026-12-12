@@ -33,8 +33,12 @@
     ctx.beginPath(); ctx.moveTo(innerX, headY + 12); ctx.lineTo(innerX + innerW, headY + 12); ctx.stroke();
 
     const rowTop = headY + 20;
-    const rowH = Math.min(26, (r.h - (rowTop - r.y) - 12) / Math.max(1, Math.min(procs.length, 14)));
-    const rows = procs.slice(0, Math.max(1, Math.floor((r.h - (rowTop - r.y) - 10) / rowH)));
+    const available = r.h - (rowTop - r.y) - 12;
+    // 先预留最小行高，再分配剩余空间；大屏仍可容纳超过 14 行。
+    const target = Math.min(procs.length, 14, Math.floor(available / 16));
+    if (target <= 0) return;
+    const rowH = Math.min(26, available / target);
+    const rows = procs.slice(0, Math.max(target, Math.floor(available / 26)));
     const maxCpu = Math.max(1, ...rows.map(p => p.cpu || 0));
     for (let i = 0; i < rows.length; i++) {
       const p = rows[i];
