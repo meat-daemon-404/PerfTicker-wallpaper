@@ -2,7 +2,7 @@
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![.NET 8.0 Windows](https://img.shields.io/badge/.NET-8.0--windows-512BD4?logo=dotnet)](https://github.com/meat-daemon-404/PerfTicker-wallpaper)
-[![Wallpaper Check](https://img.shields.io/badge/Wallpaper_Contract-48%2F48_Passing-2ea44f)](https://github.com/meat-daemon-404/PerfTicker-wallpaper/blob/main/scripts/verify-wallpaper.mjs)
+[![Wallpaper Check](https://img.shields.io/badge/Wallpaper_Contract-Node.js-3178c6)](https://github.com/meat-daemon-404/PerfTicker-wallpaper/blob/main/scripts/verify-wallpaper.mjs)
 
 > **Dual-Surface Hardware Telemetry & Real-Time Salary/Income Ticker for Windows** — Combines a native C#/.NET 8 WinForms floating widget & headless LibreHardwareMonitor telemetry daemon (`PerfTicker/`) with an interactive 60 FPS Wallpaper Engine Web Canvas scene (`wallpaper/`).
 
@@ -21,10 +21,12 @@ PerfTicker-wallpaper/
 │   ├── index.html               # Multi-layer hardware dashboard + interactive income card
 │   └── js/
 │       ├── theme.js             # Shared palettes & `PT.fmt` unified unit formatters
-│       ├── sensor-client.js     # Resilient WebSocket (/ws) + HTTP polling bridge client
-│       └── app.js               # Canvas charts, particle effects & Wallpaper Engine property bindings
+│       ├── chart.js             # Candlesticks, volume and sparklines
+│       ├── panels.js            # Dashboard cards and telemetry panels
+│       ├── procs.js             # Process table
+│       └── app.js               # Canvas render loop, bridge client and offline demo
 └── scripts/
-    └── verify-wallpaper.mjs     # Zero-dependency Node.js static contract & syntax gate (48 checks)
+    └── verify-wallpaper.mjs     # Zero-dependency Node.js asset and offline rendering checks
 ```
 
 ## Key Features
@@ -38,7 +40,7 @@ PerfTicker-wallpaper/
 ## Build & Verification
 
 ```bash
-# 1. Verify Wallpaper Engine JS syntax, HTML asset graph, and Bridge.cs contract (48 assertions)
+# 1. Check asset order, Canvas rendering with a mock context, and Bridge.cs source (Node 18+)
 node scripts/verify-wallpaper.mjs
 
 # 2. Build the Windows .NET 8 application (on Windows / .NET 8 SDK)
