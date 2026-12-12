@@ -101,12 +101,12 @@
 
   /* 处理器核心网格 */
   PT.drawCores = function (ctx, r, S) {
-    ctx.save();
     const t = PT.tickOf(S);
     PT.card(ctx, r.x, r.y, r.w, r.h);
     const pct = (t && t.coresPct) || [];
     PT.cardTitle(ctx, r.x + 16, r.y + 20, r.w - 32, '处理器核心', pct.length ? (pct.length + ' 核') : '');
     if (!pct.length) return;
+    ctx.save();
     const top = r.y + 38, availH = r.h - 50;
     const cols = Math.min(12, Math.ceil(pct.length / 2));
     const rows = Math.ceil(pct.length / cols);
