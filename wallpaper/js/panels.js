@@ -50,6 +50,23 @@
     ctx.restore();
   };
 
+  // 数字与单位字号不同。必须在还原字体之前测量数字宽度。
+  function drawValue(ctx, value, unit, x, y, height, unitSize) {
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 ' + Math.round(height * 0.30) + 'px ' + F.num;
+    ctx.fillStyle = C.textHi;
+    ctx.fillText(value, x, y);
+    if (unit) {
+      const width = ctx.measureText(value).width;
+      ctx.font = unitSize + 'px ' + F.ui;
+      ctx.fillStyle = C.dim;
+      ctx.fillText(unit, x + width + 4, y + 4);
+    }
+    ctx.restore();
+  }
+
   /* 三大指数卡片 */
   PT.drawIndexCards = function (ctx, r, S, codes) {
     const t = PT.tickOf(S);
@@ -66,10 +83,7 @@
       PT.text(ctx, m.name || codes[i], x + 16, r.y + 20, '12px ' + F.ui, C.dim);
       // 大数值
       const dec = m.decimals === undefined ? 2 : m.decimals;
-      PT.text(ctx, PT.fmt(m.value, dec), x + 16, r.y + r.h * 0.46, '700 ' + Math.round(r.h * 0.30) + 'px ' + F.num, C.textHi);
-      const vw = ctx.measureText(PT.fmt(m.value, dec)).width;
-      ctx.font = '12px ' + F.ui; ctx.fillStyle = C.dim; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.fillText(m.unit || '', x + 20 + vw, r.y + r.h * 0.46 + 4);
+      drawValue(ctx, PT.fmt(m.value, dec), m.unit, x + 16, r.y + r.h * 0.46, r.h, 12);
       // 涨跌
       const chgText = m.chgText || ((chg >= 0 ? '+' : '') + PT.fmt(chg, dec) + '  ' + (m.chgPct >= 0 ? '+' : '') + PT.fmt(m.chgPct || 0, 2) + '%');
       PT.text(ctx, chgText, x + 16, r.y + r.h * 0.70, '600 13px ' + F.num, col);
@@ -90,9 +104,7 @@
     const dec = m.decimals === undefined ? 2 : m.decimals;
     const chg = m.chg || 0;
     const col = chg > 0.0001 ? C.up : chg < -0.0001 ? C.down : C.flat;
-    PT.text(ctx, PT.fmt(m.value, dec), r.x + 16, r.y + r.h * 0.48, '700 ' + Math.round(r.h * 0.30) + 'px ' + F.num, C.textHi);
-    const vw = ctx.measureText(PT.fmt(m.value, dec)).width;
-    PT.text(ctx, m.unit || '', r.x + 20 + vw, r.y + r.h * 0.48 + 4, '13px ' + F.ui, C.dim);
+    drawValue(ctx, PT.fmt(m.value, dec), m.unit, r.x + 16, r.y + r.h * 0.48, r.h, 13);
     PT.text(ctx, (m.chgText || PT.fmtSigned(chg, dec)), r.x + 16, r.y + r.h * 0.74, '600 14px ' + F.num, col);
     // 高/低
     PT.text(ctx, '高 ' + PT.fmt(m.highPct === undefined ? 0 : m.highPct, 2) + '%', r.x + r.w * 0.55, r.y + r.h * 0.74, '11px ' + F.mono, C.dim);
@@ -136,7 +148,9 @@
     const t = PT.tickOf(S);
     PT.card(ctx, r.x, r.y, r.w, r.h);
     PT.cardTitle(ctx, r.x + 16, r.y + 20, r.w - 32, '五档盘口 · 活跃进程');
-    const rows = ((t && t.book) || []).slice(0, 8);
+    // 每行同时显示进程名和内存，两行文字需要留出足够高度。
+    const capacity = Math.max(0, Math.floor((r.h - 46) / 28));
+    const rows = ((t && t.book) || []).slice(0, Math.min(8, capacity));
     if (!rows.length) return;
     const top = r.y + 38, rowH = (r.h - 46) / rows.length;
     const maxCpu = Math.max(1, ...rows.map(p => p.cpu || 0));
