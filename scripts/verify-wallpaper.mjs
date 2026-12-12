@@ -40,9 +40,12 @@ const context = vm.createContext({
   setInterval(fn) { advance = fn; },
   requestAnimationFrame(fn) { frame = fn; },
 });
-for (const src of scripts) {
-  vm.runInContext(read('wallpaper/' + src), context, { filename: src, timeout: 2000 });
+function boot(sandbox) {
+  for (const src of scripts) {
+    vm.runInContext(read('wallpaper/' + src), sandbox, { filename: src, timeout: 2000 });
+  }
 }
+boot(context);
 const { PT } = window;
 assert.equal(PT.theme.fmt, PT.fmt);
 assert.equal(PT.fmt(2.5), '2.50');
@@ -91,6 +94,53 @@ for (const [draw, height, spacing] of [[PT.drawBook, 110, 26], [PT.drawProcTable
   assert.ok(names.at(-1).y < height, 'Last row below card');
 }
 assert.equal(fonts.length, 0);
+
+// A native selection change is sent in ticks, not a new hello. Deliver a
+// delayed HTTP snapshot and A-B-A chart responses out of order.
+const pending = [];
+const response = data => ({ ok: true, json: async () => data });
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const live = { ...window, PT: undefined };
+let socket, finishPoll, closes;
+boot(vm.createContext({
+  ...context, window: live,
+  WebSocket: class { constructor() { socket = this; } },
+  fetch: async url => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === '/api/hello') return response({ selected: '000002', periodMs: 5000 });
+    if (pathname === '/api/tick') return new Promise(resolve => { finishPoll = resolve; });
+    const code = searchParams.get('code'), period = Number(searchParams.get('period'));
+    return new Promise(resolve => pending.push({ code, period, reply: c =>
+      resolve(response({ code, period, candles: [{ c }] })) }));
+  }
+}));
+await settle();
+live.PT.drawCandles = (ctx, rect, candles) => { closes = Array.from(candles, bar => bar.c); };
+const tick = (code, periodMs) => ({ t: 1, selected: { code }, periodMs });
+const send = (...args) => socket.onmessage({ data: JSON.stringify(tick(...args)) });
+send('000002', 5000);
+pending[0].reply(65);
+await settle();
+frame();
+assert.deepEqual(closes, [65]);
+send('000001', 5000);
+frame();
+assert.deepEqual(closes, [], 'Old CPU load shown as clock frequency');
+send('000001', 10000);
+send('000001', 5000);
+finishPoll(response(tick('000002', 5000)));
+await settle();
+assert.deepEqual(pending.map(p => [p.code, p.period]), [
+  ['000002', 5000], ['000001', 5000], ['000001', 10000], ['000001', 5000],
+]);
+pending[3].reply(3.55);
+await settle();
+pending[2].reply(3.40);
+pending[1].reply(3.35);
+await settle();
+frame();
+assert.deepEqual(closes, [3.55]);
+assert.equal(depth, 0);
 
 // This is a source-level check, not a test of the running Windows service.
 assert.match(read('PerfTicker/Bridge.cs'), /new TcpListener\(IPAddress\.Loopback,/);
