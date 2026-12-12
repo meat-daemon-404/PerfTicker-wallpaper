@@ -13,7 +13,7 @@
     hello: null, tick: null, connected: false,
     sel: '000002', period: 5000,
     hist: [], clock: Date.now(), demo: null,
-    base: null, failCount: 0, lastHistAt: 0, ws: null
+    base: null, failCount: 0, lastHistAt: 0, historyRequest: 0, ws: null
   };
 
   /* ── 数据桥客户端 ─────────────────────────────── */
@@ -35,8 +35,6 @@
         if (!r.ok) continue;
         const hello = await r.json();
         S.base = base; S.hello = hello; S.connected = true; S.failCount = 0;
-        if (hello.selected) S.sel = hello.selected;
-        if (hello.periodMs) S.period = hello.periodMs;
         connectWS(base);
         return;
       } catch (e) { /* 该端口无桥，试下一个 */ }
@@ -44,28 +42,56 @@
     S.connected = false;
   }
 
+  // 刚连接 WebSocket 时，首个 HTTP 请求仍可能在途。按发起顺序丢弃迟到的快照。
+  let tickSequence = 0, lastTickSequence = 0;
+
+  // hello 只代表握手时的选择；原生面板切换标的或周期后，以当前快照为准。
+  function applyTick(tick, sequence) {
+    if (sequence < lastTickSequence) return;
+    lastTickSequence = sequence;
+    const code = (tick.selected && tick.selected.code) || (S.hello && S.hello.selected) || S.sel;
+    const period = tick.periodMs || (S.hello && S.hello.periodMs) || S.period;
+    const changed = code !== S.sel || period !== S.period;
+    S.sel = code; S.period = period;
+    S.tick = tick; S.connected = true; S.failCount = 0; S.clock = Date.now();
+    if (changed) S.hist = [];
+    if (changed || S.clock - S.lastHistAt > 4000) {
+      S.lastHistAt = S.clock;
+      pollHistory();
+    }
+  }
+
   async function pollTick() {
     if (S.ws && S.ws.readyState === 1) return; // WebSocket 推送中，无需轮询
     if (!S.base) { await discover(); }
     if (!S.base) { S.connected = false; return; }
+    const sequence = ++tickSequence;
     try {
       const r = await withTimeout(S.base + '/api/tick', 1500);
       if (!r.ok) throw new Error('bad ' + r.status);
-      S.tick = await r.json();
-      S.connected = true; S.failCount = 0; S.clock = Date.now();
-      if (Date.now() - S.lastHistAt > 4000) { S.lastHistAt = Date.now(); pollHistory(); }
+      const tick = await r.json();
+      if (!tick || tick.t === undefined) throw new Error('missing tick');
+      applyTick(tick, sequence);
     } catch (e) {
+      if (sequence < lastTickSequence) return;
+      lastTickSequence = sequence;
       S.failCount++;
-      if (S.failCount >= 2) { S.connected = false; S.base = null; }
+      if (S.failCount >= 2) {
+        S.connected = false; S.base = null; S.tick = null;
+        S.hist = []; S.lastHistAt = 0; S.historyRequest++;
+      }
     }
   }
 
   async function pollHistory() {
     if (!S.base) return;
+    const request = ++S.historyRequest;
     try {
       const r = await withTimeout(S.base + '/api/history?code=' + encodeURIComponent(S.sel) + '&period=' + S.period, 2000);
       if (!r.ok) return;
       const h = await r.json();
+      // 快速 A → B → A 后，第一次 A 的迟到结果也不能覆盖新图。
+      if (request !== S.historyRequest || h.code !== S.sel || h.period !== S.period) return;
       S.hist = h.candles || [];
     } catch (e) { }
   }
@@ -84,13 +110,10 @@
         let obj; try { obj = JSON.parse(ev.data); } catch (e) { return; }
         if (obj && obj.app) {
           S.hello = obj;
-          if (obj.selected) S.sel = obj.selected;
-          if (obj.periodMs) S.period = obj.periodMs;
           return;
         }
         if (obj && obj.t !== undefined) {
-          S.tick = obj; S.connected = true; S.failCount = 0; S.clock = Date.now();
-          if (Date.now() - S.lastHistAt > 4000) { S.lastHistAt = Date.now(); pollHistory(); }
+          applyTick(obj, ++tickSequence);
         }
       };
       ws.onclose = () => {
