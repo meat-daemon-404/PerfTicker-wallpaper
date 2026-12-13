@@ -76,6 +76,13 @@ const metric = { code: 'test', value: 3.25, unit: 'GHz' };
 const book = Array.from({ length: 24 }, (_, i) => ({ name: 'fixture-' + i, cpu: 24 - i, mem: 64 }));
 const state = { demo: { metrics: [metric], selected: metric, book } };
 const rect = { x: 0, y: 0, w: 400, h: 110 };
+for (const connected of [false, true]) {
+  lines.length = 0;
+  PT.drawTitleBar(layout, { ...rect, w: 1366, h: 48 }, { ...state, connected, tick: state.demo });
+  const clock = lines.find(line => /^\d\d:\d\d:\d\d$/.test(line.text));
+  const badge = lines.find(line => line.text === (connected ? 'LIVE' : '离线演示'));
+  assert.ok(badge.x + badge.width + 8 <= clock.x - clock.width, 'Status overlaps the clock');
+}
 for (const draw of [PT.drawIndexCards, PT.drawInstrument]) {
   lines.length = 0;
   draw(layout, rect, state, [metric.code]);
@@ -101,13 +108,14 @@ const pending = [];
 const response = data => ({ ok: true, json: async () => data });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const live = { ...window, PT: undefined };
+const hello = { app: 'PerfTicker', cpu: 'Fixture CPU', gpu: 'Fixture GPU', selected: '000002', periodMs: 5000 };
 let socket, finishPoll, closes;
 boot(vm.createContext({
   ...context, window: live,
   WebSocket: class { constructor() { socket = this; } },
   fetch: async url => {
     const { pathname, searchParams } = new URL(url);
-    if (pathname === '/api/hello') return response({ selected: '000002', periodMs: 5000 });
+    if (pathname === '/api/hello') return response(hello);
     if (pathname === '/api/tick') return new Promise(resolve => { finishPoll = resolve; });
     const code = searchParams.get('code'), period = Number(searchParams.get('period'));
     return new Promise(resolve => pending.push({ code, period, reply: c =>
@@ -115,13 +123,29 @@ boot(vm.createContext({
   }
 }));
 await settle();
+
+// Neither the HTTP handshake nor opening a socket supplies telemetry.
+function checkDemoFrame() {
+  labels.clear();
+  frame();
+  assert.ok(labels.has('CPU 负载') && !labels.has('LIVE'), 'Synthetic load shown as LIVE');
+  assert.ok(labels.has('离线演示') && [...labels].some(s => s.startsWith('离线演示数据')));
+  assert.ok(labels.has('Demo CPU') && labels.has('Demo GPU'), 'Demo retained bridge device names');
+}
+checkDemoFrame();
+socket.onopen();
+socket.onmessage({ data: JSON.stringify(hello) });
+checkDemoFrame();
+
 live.PT.drawCandles = (ctx, rect, candles) => { closes = Array.from(candles, bar => bar.c); };
 const tick = (code, periodMs) => ({ t: 1, selected: { code }, periodMs });
 const send = (...args) => socket.onmessage({ data: JSON.stringify(tick(...args)) });
 send('000002', 5000);
 pending[0].reply(65);
 await settle();
+labels.clear();
 frame();
+assert.ok(labels.has('LIVE') && labels.has('Fixture CPU') && !labels.has('离线演示'));
 assert.deepEqual(closes, [65]);
 send('000001', 5000);
 frame();
@@ -140,6 +164,14 @@ pending[1].reply(3.35);
 await settle();
 frame();
 assert.deepEqual(closes, [3.55]);
+
+socket.onclose();
+for (let i = 0; i < 2; i++) {
+  advance();
+  finishPoll(response({}));
+  await settle();
+}
+checkDemoFrame();
 assert.equal(depth, 0);
 
 // This is a source-level check, not a test of the running Windows service.

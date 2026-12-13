@@ -272,7 +272,11 @@
     const bodyY = stripY + stripH + gap;
     const bodyH = H - bodyY - pad;
 
-    PT.drawTitleBar(ctx, { x: pad, y: titleY, w: innerW, h: titleH }, S);
+    // 握手成功不代表已有采样。状态和设备名必须跟随面板实际显示的数据源。
+    const t = PT.tickOf(S);
+    const showingDemo = t === S.demo;
+    const titleState = showingDemo ? { connected: false, clock: S.clock, demo: t } : S;
+    PT.drawTitleBar(ctx, { x: pad, y: titleY, w: innerW, h: titleH }, titleState);
     PT.drawIndexCards(ctx, { x: pad, y: stripY, w: innerW, h: stripH }, S, ['000001', '000002', '000003']);
 
     // 分栏
@@ -283,7 +287,6 @@
 
     // 左：K线卡 + 进程表
     PT.card(ctx, pad, bodyY, leftW, chartH);
-    const t = PT.tickOf(S);
     const selm = (t && t.selected) || {};
     PT.cardTitle(ctx, pad + 16, bodyY + 22, leftW - 32, (selm.name || '行情') + '  ·  K 线', (S.period / 1000) + 's');
     // 标题右侧行情摘要
@@ -319,7 +322,7 @@
     PT.drawEconomy(ctx, { x: rx, y: y, w: rightW, h: econH }, S);
 
     // 离线水印
-    if (!S.connected) {
+    if (showingDemo) {
       ctx.save();
       ctx.font = '11px ' + F.ui; ctx.fillStyle = 'rgba(255,169,64,0.55)';
       ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';

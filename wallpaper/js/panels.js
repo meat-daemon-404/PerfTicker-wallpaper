@@ -36,11 +36,14 @@
     const hh = String(d.getHours()).padStart(2, '0');
     const mm = String(d.getMinutes()).padStart(2, '0');
     const ss = String(d.getSeconds()).padStart(2, '0');
-    PT.text(ctx, hh + ':' + mm + ':' + ss, rx, cy - 7, '600 22px ' + F.mono, C.textHi, 'right');
+    const time = hh + ':' + mm + ':' + ss;
+    ctx.font = '600 22px ' + F.mono;
+    const clockW = ctx.measureText(time).width;
+    PT.text(ctx, time, rx, cy - 7, ctx.font, C.textHi, 'right');
     PT.text(ctx, d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), rx, cy + 13, '10px ' + F.mono, C.dim, 'right');
 
     // 连接状态胶囊
-    const pillW = 74, pillH = 20, pillX = rx - 150, pillY = cy - pillH / 2;
+    const pillW = 74, pillH = 20, pillX = rx - clockW - 14 - pillW, pillY = cy - pillH / 2;
     PT.rr(ctx, pillX, pillY, pillW, pillH, pillH / 2);
     ctx.fillStyle = S.connected ? 'rgba(0,192,139,0.14)' : 'rgba(255,169,64,0.14)'; ctx.fill();
     ctx.strokeStyle = S.connected ? C.down : C.warn; ctx.stroke();
