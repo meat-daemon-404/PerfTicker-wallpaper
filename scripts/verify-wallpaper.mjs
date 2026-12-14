@@ -95,6 +95,70 @@ for (const [draw, height, spacing] of [[PT.drawBook, 110, 26], [PT.drawProcTable
 }
 assert.equal(fonts.length, 0);
 
+// An OPEN socket can stop delivering ticks. Repeat the same valid sample
+// (e.g. paused acquisition), then freeze the bridge but keep rendering.
+{
+  let now = 1700000000000, reconnect;
+  const sockets = [], polls = [];
+  class Clock extends Date { static now() { return now; } }
+  const reply = data => ({ ok: true, json: async () => data });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const sample = name => ({ t: 0, intervalMs: 20000, selected: { code: '000002', name, value: 0 } });
+  boot(vm.createContext({
+    ...context, window: { ...window, PT: undefined }, Date: Clock,
+    setTimeout(fn, ms) { if (ms === 3000) reconnect = fn; },
+    WebSocket: class {
+      constructor() { this.readyState = 0; sockets.push(this); }
+      open() { this.readyState = 1; this.onopen(); }
+      sendFrame(data) { this.onmessage({ data: JSON.stringify(data) }); }
+      close() { this.readyState = 3; this.onclose(); }
+    },
+    fetch: async url => {
+      const { pathname } = new URL(url);
+      if (pathname === '/api/tick') return new Promise(resolve => polls.push(tick => resolve(reply(tick))));
+      return reply({});
+    },
+  }));
+  await flush();
+  const draw = () => { labels.clear(); frame(); };
+  const first = sockets[0];
+  first.open();
+  for (let i = 0; i < 21; i++) {
+    first.sendFrame(sample('slow sampler'));
+    now += 1000;
+    advance();
+  }
+  first.sendFrame({ app: 'PerfTicker' });
+  first.sendFrame({});
+  now += 3999;
+  advance();
+  draw();
+  assert.ok(labels.has('LIVE') && labels.has('slow sampler'));
+  assert.equal(polls.length, 1, 'A healthy push should suppress polling');
+  now++;
+  draw(); // Rendering can resume before background timers.
+  assert.ok(!labels.has('LIVE') && !labels.has('slow sampler') && labels.has('离线演示'));
+  advance();
+  assert.equal(polls.length, 2, 'Silent socket still suppresses HTTP fallback');
+  polls[1](sample('HTTP recovery'));
+  await flush();
+  draw();
+  assert.ok(labels.has('LIVE') && labels.has('HTTP recovery'));
+  now += 3000;
+  reconnect();
+  sockets[1].open();
+  sockets[1].sendFrame({ t: null });
+  advance(); // OPEN alone does not mean the new push channel is healthy.
+  assert.equal(polls.length, 3);
+  sockets[1].sendFrame(sample('fresh push'));
+  first.sendFrame(sample('retired socket'));
+  polls[2](sample('delayed HTTP'));
+  await flush();
+  draw();
+  assert.ok(labels.has('fresh push') && !labels.has('retired socket') && !labels.has('delayed HTTP'));
+  assert.equal(depth, 0);
+}
+
 // A native selection change is sent in ticks, not a new hello. Deliver a
 // delayed HTTP snapshot and A-B-A chart responses out of order.
 const pending = [];
