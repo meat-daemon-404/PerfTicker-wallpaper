@@ -53,9 +53,18 @@
     mono: '"Cascadia Mono",Consolas,"Courier New",monospace'
   };
 
-  PT.tapeColor = function (name) {
+  // Only directional marks follow the bridge palette. LIVE and load thresholds
+  // use fixed status colors, including when redUp is false (green gains).
+  PT.changeColor = function (delta, redUp) {
+    if (delta > 0.0001) return redUp === false ? PT.C.down : PT.C.up;
+    if (delta < -0.0001) return redUp === false ? PT.C.up : PT.C.down;
+    return PT.C.flat;
+  };
+
+  PT.tapeColor = function (name, redUp) {
     switch (name) {
-      case 'up': return PT.C.up; case 'down': return PT.C.down;
+      case 'up': return PT.changeColor(1, redUp);
+      case 'down': return PT.changeColor(-1, redUp);
       case 'warn': return PT.C.warn; case 'gold': return PT.C.gold;
       case 'blue': return PT.C.blue; case 'cyan': return PT.C.cyan;
       case 'fade': return PT.C.fade; case 'dim': return PT.C.dim;

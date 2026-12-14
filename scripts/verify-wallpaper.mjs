@@ -61,6 +61,42 @@ assert.ok(labels.has('MA20') && labels.has('CPU 负载') && labels.has('营收�
 PT.drawCores(ctx, { x: 0, y: 0, w: 400, h: 150 }, { connected: true, tick: {} });
 assert.equal(depth, 0, 'Unbalanced Canvas save');
 
+// The native color toggle is sent with each tick, even when sampling is paused.
+// Repaint the same candles without recoloring LIVE or modifying the shared palette.
+{
+  let ws, paint;
+  const text = [], bodies = [];
+  const surface = {
+    ...ctx,
+    fillText(value) { text.push([value, this.fillStyle]); },
+    fillRect() { if (this.fillStyle === PT.C.up || this.fillStyle === PT.C.down) bodies.push(this.fillStyle); },
+  };
+  const candles = [3, 1].map(c => ({ o: 2, h: 3, l: 1, c, v: 4 }));
+  boot(vm.createContext({
+    ...context, window: { ...window, PT: undefined },
+    document: { ...context.document, getElementById: () => ({ style: {}, getContext: () => surface }) },
+    requestAnimationFrame(fn) { paint = fn; }, setInterval() {},
+    WebSocket: class { constructor() { ws = this; } },
+    fetch: async url => ({ ok: true, json: async () => url.includes('/history?')
+      ? { code: '000002', period: 5000, candles } : url.endsWith('/tick') ? { t: 0 } : {} }),
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  const selected = { code: '000002', chg: 1, chgText: 'gain' };
+  for (const redUp of [false, true, false, undefined]) {
+    const up = redUp === false ? PT.C.down : PT.C.up;
+    const down = redUp === false ? PT.C.up : PT.C.down;
+    text.length = bodies.length = 0;
+    ws.onmessage({ data: JSON.stringify({ t: 1, redUp, selected, metrics: [selected],
+      tape: [{ text: 'fall', color: 'down' }] }) });
+    paint();
+    const colors = value => text.filter(([label]) => label === value).map(([, color]) => color);
+    assert.deepEqual(colors('gain'), [up, up, up], 'Card, chart caption and instrument must follow redUp');
+    assert.deepEqual(colors('fall'), [down]);
+    assert.deepEqual(colors('LIVE'), ['#00c08b']);
+    assert.deepEqual(bodies, [up, down], 'Existing candles must follow redUp');
+  }
+}
+
 // Use font-sensitive metrics: the renderer must measure the number before
 // switching to the smaller unit font or restoring the caller's font.
 const lines = [];

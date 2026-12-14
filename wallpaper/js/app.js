@@ -289,7 +289,7 @@
     // 标题右侧行情摘要
     const dec = selm.decimals === undefined ? 2 : selm.decimals;
     const chg = selm.chg || 0;
-    const col = chg > 0.0001 ? C.up : chg < -0.0001 ? C.down : C.flat;
+    const col = PT.changeColor(chg, t && t.redUp);
     PT.text(ctx, PT.fmt(selm.value, dec), pad + leftW - 96, bodyY + 22, '600 15px ' + F.num, C.textHi, 'right');
     PT.text(ctx, selm.chgText || '', pad + leftW - 16, bodyY + 22, '600 12px ' + F.num, col, 'right');
 
@@ -300,7 +300,7 @@
       const sp = selm.spark || [];
       candles = sp.map((v, i) => ({ t: i, o: v, h: v, l: v, c: v, v: 0 }));
     }
-    PT.drawCandles(ctx, { x: pad, y: bodyY + 34, w: leftW, h: chartH - 42 }, candles, { decimals: dec });
+    PT.drawCandles(ctx, { x: pad, y: bodyY + 34, w: leftW, h: chartH - 42 }, candles, { decimals: dec, redUp: t && t.redUp });
 
     PT.drawProcTable(ctx, { x: pad, y: bodyY + chartH + gap, w: leftW, h: procH }, S);
 

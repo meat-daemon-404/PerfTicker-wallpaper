@@ -79,7 +79,7 @@
       PT.card(ctx, x, r.y, cw, r.h);
       const m = metrics.find(mm => mm.code === codes[i]) || {};
       const chg = m.chg || 0;
-      const col = chg > 0.0001 ? C.up : chg < -0.0001 ? C.down : C.flat;
+      const col = PT.changeColor(chg, t && t.redUp);
       PT.text(ctx, m.name || codes[i], x + 16, r.y + 20, '12px ' + F.ui, C.dim);
       // 大数值
       const dec = m.decimals === undefined ? 2 : m.decimals;
@@ -103,7 +103,7 @@
     PT.text(ctx, m.code || '', r.x + r.w - 16, r.y + 22, '12px ' + F.mono, C.dim, 'right');
     const dec = m.decimals === undefined ? 2 : m.decimals;
     const chg = m.chg || 0;
-    const col = chg > 0.0001 ? C.up : chg < -0.0001 ? C.down : C.flat;
+    const col = PT.changeColor(chg, t && t.redUp);
     drawValue(ctx, PT.fmt(m.value, dec), m.unit, r.x + 16, r.y + r.h * 0.48, r.h, 13);
     PT.text(ctx, (m.chgText || PT.fmtSigned(chg, dec)), r.x + 16, r.y + r.h * 0.74, '600 14px ' + F.num, col);
     // 高/低
@@ -192,7 +192,7 @@
         txt += '…';
       }
       ctx.restore();
-      PT.text(ctx, txt, textX, y, '11px ' + F.ui, PT.tapeColor(e.color));
+      PT.text(ctx, txt, textX, y, '11px ' + F.ui, PT.tapeColor(e.color, t && t.redUp));
     }
   };
 
