@@ -95,6 +95,23 @@ for (const [draw, height, spacing] of [[PT.drawBook, 110, 26], [PT.drawProcTable
 }
 assert.equal(fonts.length, 0);
 
+// Keep process labels clear of PID values, including wide Unicode names.
+for (const w of [190, 300, 440, 650]) {
+  for (const name of ['a'.repeat(96), '壁纸'.repeat(60), '😀'.repeat(56), 'ok']) {
+    lines.length = 0;
+    PT.drawProcTable(layout, { x: 0, y: 0, w, h: 110 },
+      { demo: { book: [{ name, pid: 987654, cpu: 9, mem: 12 }] } });
+    const pid = lines.find(item => item.text === '987654');
+    assert.ok(pid);
+    const entry = lines.find(item => item.y === pid.y && item.x === 16);
+    assert.ok(entry);
+    assert.ok(entry.x + entry.width <= 16 + (w - 32) * 0.34 - 6 + 1e-9, 'Process name overlaps PID column');
+    if (name === 'ok') assert.equal(entry.text, name);
+    else assert.ok(entry.text.endsWith('…'));
+    assert.equal(entry.text, entry.text.toWellFormed());
+  }
+}
+
 // An OPEN socket can stop delivering ticks. Repeat the same valid sample
 // (e.g. paused acquisition), then freeze the bridge but keep rendering.
 {
