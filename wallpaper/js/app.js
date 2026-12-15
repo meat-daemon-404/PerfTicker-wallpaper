@@ -20,11 +20,11 @@
   const PORTS = [];
   for (let p = 51789; p <= 51808; p++) PORTS.push(p);
 
-  function withTimeout(url, ms) {
+  function withTimeout(url, ms, read) {
     const ctl = new AbortController();
     const id = setTimeout(() => ctl.abort(), ms || 1200);
-    return fetch(url, { cache: 'no-store', signal: ctl.signal })
-      .finally(() => clearTimeout(id));
+    const request = fetch(url, { cache: 'no-store', signal: ctl.signal });
+    return (read ? request.then(read) : request).finally(() => clearTimeout(id));
   }
 
   async function discover() {
@@ -34,7 +34,7 @@
         const r = await withTimeout(base + '/api/hello', 450);
         if (!r.ok) continue;
         const hello = await r.json();
-        S.base = base; S.hello = hello; S.connected = true; S.failCount = 0;
+        S.base = base; S.hello = hello; S.failCount = 0;
         connectWS(base);
         return;
       } catch (e) { /* 该端口无桥，试下一个 */ }
@@ -45,8 +45,26 @@
   // 刚连接 WebSocket 时，首个 HTTP 请求仍可能在途。按发起顺序丢弃迟到的快照。
   let tickSequence = 0, lastTickSequence = 0;
 
+  // 桥每秒推帧；暂停或慢采样时 t 可以重复，按有效帧到达时间判断。
+  const STALE_MS = 5000, POLL_TIMEOUT_MS = 1500;
+  let lastTickAt = null, lastPushAt = null;
+
+  function recent(at, limit = STALE_MS) {
+    const now = Date.now();
+    return at !== null && now >= at && now - at < limit;
+  }
+
+  function validTick(tick) {
+    return tick && Number.isInteger(tick.t) && tick.t >= 0;
+  }
+
+  function clearTick() {
+    S.connected = false; S.tick = null;
+    S.hist = []; S.lastHistAt = 0; S.historyRequest++;
+  }
+
   // hello 只代表握手时的选择；原生面板切换标的或周期后，以当前快照为准。
-  function applyTick(tick, sequence) {
+  function applyTick(tick, sequence, pushed) {
     if (sequence < lastTickSequence) return;
     lastTickSequence = sequence;
     const code = (tick.selected && tick.selected.code) || (S.hello && S.hello.selected) || S.sel;
@@ -54,6 +72,8 @@
     const changed = code !== S.sel || period !== S.period;
     S.sel = code; S.period = period;
     S.tick = tick; S.connected = true; S.failCount = 0; S.clock = Date.now();
+    lastTickAt = S.clock;
+    if (pushed) lastPushAt = S.clock;
     if (changed) S.hist = [];
     if (changed || S.clock - S.lastHistAt > 4000) {
       S.lastHistAt = S.clock;
@@ -62,23 +82,29 @@
   }
 
   async function pollTick() {
-    if (S.ws && S.ws.readyState === 1) return; // WebSocket 推送中，无需轮询
-    if (!S.base) { await discover(); }
-    if (!S.base) { S.connected = false; return; }
-    const sequence = ++tickSequence;
+    if (S.ws && S.ws.readyState === 1 && lastPushAt !== null) {
+      if (recent(lastPushAt)) return;
+      // 连接仍为 OPEN 也可能已停推。先退回 HTTP，不等旧连接关闭。
+      closeSocket();
+    }
+    const sequence = ++tickSequence, startedAt = Date.now();
     try {
-      const r = await withTimeout(S.base + '/api/tick', 1500);
-      if (!r.ok) throw new Error('bad ' + r.status);
-      const tick = await r.json();
-      if (!tick || tick.t === undefined) throw new Error('missing tick');
+      // 响应头先到、正文卡住时也要中止；后台恢复后不能接纳过期快照。
+      const tick = await withTimeout(S.base + '/api/tick', POLL_TIMEOUT_MS, r => {
+        if (!r.ok) throw new Error('bad ' + r.status);
+        return r.json();
+      });
+      if (!validTick(tick) || !recent(startedAt, POLL_TIMEOUT_MS)) throw new Error('missing or expired tick');
       applyTick(tick, sequence);
     } catch (e) {
       if (sequence < lastTickSequence) return;
       lastTickSequence = sequence;
       S.failCount++;
       if (S.failCount >= 2) {
-        S.connected = false; S.base = null; S.tick = null;
-        S.hist = []; S.lastHistAt = 0; S.historyRequest++;
+        lastTickSequence = ++tickSequence;
+        S.base = null;
+        clearTick();
+        closeSocket();
       }
     }
   }
@@ -97,30 +123,41 @@
   }
 
   /* WebSocket 推送（优先通道）：连上后服务端每 1s 推 tick；断开自动重连并回退 HTTP 轮询 */
+  function detachSocket(ws) {
+    if (S.ws !== ws) return;
+    S.ws = null; lastPushAt = null;
+    document.documentElement.setAttribute('data-ws', '0');
+    if (S.base) setTimeout(() => { if (!S.ws && S.base) connectWS(S.base); }, 3000);
+  }
+
+  function closeSocket() {
+    const ws = S.ws;
+    if (!ws) return;
+    detachSocket(ws);
+    try { ws.close(); } catch (e) { }
+  }
+
   function connectWS(base) {
     try {
       if (S.ws && (S.ws.readyState === 0 || S.ws.readyState === 1)) return;
       const ws = new WebSocket(base.replace(/^http/, 'ws') + '/ws');
-      S.ws = ws;
+      S.ws = ws; lastPushAt = null;
       ws.onopen = () => {
-        S.connected = true; S.failCount = 0;
+        if (S.ws !== ws) return;
         document.documentElement.setAttribute('data-ws', '1');
       };
       ws.onmessage = (ev) => {
+        if (S.ws !== ws) return;
+        // 恢复后台页面时，旧连接排队的消息也可能比定时器先到。
+        if (lastPushAt !== null && !recent(lastPushAt)) { closeSocket(); return; }
         let obj; try { obj = JSON.parse(ev.data); } catch (e) { return; }
         if (obj && obj.app) {
           S.hello = obj;
           return;
         }
-        if (obj && obj.t !== undefined) {
-          applyTick(obj, ++tickSequence);
-        }
+        if (validTick(obj)) applyTick(obj, ++tickSequence, true);
       };
-      ws.onclose = () => {
-        if (S.ws === ws) S.ws = null;
-        document.documentElement.setAttribute('data-ws', '0');
-        if (S.base) setTimeout(() => { if (!S.ws && S.base) connectWS(S.base); }, 3000);
-      };
+      ws.onclose = () => detachSocket(ws);
       ws.onerror = () => { try { ws.close(); } catch (e) { } };
     } catch (e) { S.ws = null; }
   }
@@ -258,6 +295,8 @@
   }
 
   function render() {
+    // 壁纸恢复绘制时，定时轮询可能尚未运行，不能先闪出旧读数。
+    if (S.connected && !recent(lastTickAt)) clearTick();
     const W = cssW, H = cssH;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawBg();
@@ -342,17 +381,17 @@
     Demo.init();
     // 首次连接（失败则保持演示）
     discover().then(() => {
-      if (S.connected) pollTick();
+      if (S.base) pollTick();
     });
     // 定时抓取实时数据；未连接则推进演示数据
     setInterval(() => {
-      if (S.connected) {
-        pollTick();
-      } else {
+      if (S.connected && !recent(lastTickAt)) clearTick();
+      if (S.base) pollTick();
+      if (!S.connected) {
         Demo.step();
         S.demo = Demo.tick;
         // 每 10 秒再尝试重连
-        if ((Date.now() / 1000 | 0) % 10 === 0) discover();
+        if (!S.base && (Date.now() / 1000 | 0) % 10 === 0) discover();
       }
     }, 1000);
     render();               // 立即绘制首帧，保证 headless / 隐藏页也有画面
