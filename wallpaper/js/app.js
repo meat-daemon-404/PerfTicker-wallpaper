@@ -31,9 +31,11 @@
     for (const p of PORTS) {
       const base = 'http://127.0.0.1:' + p;
       try {
-        const r = await withTimeout(base + '/api/hello', 450);
-        if (!r.ok) continue;
-        const hello = await r.json();
+        // 探测超时覆盖响应头和正文，超时后继续试下一个本地端口。
+        const hello = await withTimeout(base + '/api/hello', 450, r => {
+          if (!r.ok) throw new Error('bad ' + r.status);
+          return r.json();
+        });
         S.base = base; S.hello = hello; S.failCount = 0;
         connectWS(base);
         return;

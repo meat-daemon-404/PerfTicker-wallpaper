@@ -159,6 +159,60 @@ assert.equal(fonts.length, 0);
   assert.equal(depth, 0);
 }
 
+// Slow discovery JSON uses the same deadline as its response headers.
+{
+  let now = 0, serial = 0, slowSignal;
+  const timers = new Map(), probes = [], sockets = [];
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const defer = (fn, ms) => {
+    const id = ++serial;
+    timers.set(id, { at: now + ms, fn });
+    return id;
+  };
+  const advanceTo = async ms => {
+    now = ms;
+    for (const [id, t] of [...timers]) {
+      if (t.at <= now) { timers.delete(id); t.fn(); }
+    }
+    await flush();
+  };
+  class Clock extends Date { static now() { return 1700000000000 + now; } }
+  const reply = data => ({ ok: true, json: async () => data });
+  const hello = { selected: '000002', periodMs: 5000 };
+  boot(vm.createContext({
+    ...context, window: { ...window, PT: undefined }, Date: Clock,
+    setTimeout: defer, clearTimeout: id => timers.delete(id),
+    WebSocket: class { constructor(url) { sockets.push(new URL(url).port); } },
+    fetch: async (url, { signal }) => {
+      const { pathname, port } = new URL(url);
+      if (pathname === '/api/tick') return reply({ t: 0, selected: { code: '000002', name: 'startup recovery' } });
+      if (pathname !== '/api/hello') return { ok: false };
+      probes.push(port);
+      if (port !== '51789') return reply(hello);
+      return { ok: true, json: () => new Promise((resolve, reject) => {
+        slowSignal = signal;
+        const id = defer(() => resolve(hello), 700);
+        signal.addEventListener('abort', () => {
+          timers.delete(id);
+          reject(signal.reason);
+        }, { once: true });
+      }) };
+    },
+  }));
+  await flush();
+  assert.ok(slowSignal, 'the first response body was requested');
+  await advanceTo(449);
+  assert.deepEqual(probes, ['51789'], 'do not abort discovery early');
+  await advanceTo(450);
+  assert.equal(slowSignal.aborted, true, 'discovery deadline covers the response body');
+  assert.deepEqual(probes, ['51789', '51790']);
+  assert.deepEqual(sockets, ['51790']);
+  labels.clear();
+  frame();
+  assert.ok(labels.has('LIVE') && labels.has('startup recovery'));
+  assert.equal(depth, 0);
+}
+
 // A native selection change is sent in ticks, not a new hello. Deliver a
 // delayed HTTP snapshot and A-B-A chart responses out of order.
 const pending = [];
