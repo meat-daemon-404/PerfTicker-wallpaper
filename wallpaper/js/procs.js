@@ -2,6 +2,21 @@
 (function () {
   const PT = window.PT, C = PT.C, F = PT.font;
 
+  function fitName(ctx, name, limit) {
+    if (limit <= 0) return '';
+    if (ctx.measureText(name).width <= limit) return name;
+    const mark = '…';
+    if (ctx.measureText(mark).width > limit) return '';
+    const chars = Array.from(name);
+    let lo = 0, hi = chars.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (ctx.measureText(chars.slice(0, mid).join('') + mark).width <= limit) lo = mid;
+      else hi = mid - 1;
+    }
+    return chars.slice(0, lo).join('') + mark;
+  }
+
   PT.drawProcTable = function (ctx, r, S) {
     const t = PT.tickOf(S);
     PT.card(ctx, r.x, r.y, r.w, r.h);
@@ -50,7 +65,7 @@
         const cw = innerW * c.w;
         ctx.font = (c.key === 'name' ? '12px ' + F.ui : '11px ' + F.num);
         let val = '';
-        if (c.key === 'name') { val = p.name || ''; ctx.fillStyle = C.txt; }
+        if (c.key === 'name') { val = fitName(ctx, p.name || '', cw - 6); ctx.fillStyle = C.txt; }
         else if (c.key === 'mem') { val = (p.mem >= 1024 ? (p.mem / 1024).toFixed(1) + 'G' : Math.round(p.mem || 0) + 'M'); ctx.fillStyle = C.txtHi2; }
         else if (c.key === 'cpu') { val = PT.fmt(p.cpu, 1); ctx.fillStyle = p.cpu > 20 ? C.up : C.txtHi2; }
         else if (c.key === 'gpu') { val = (p.gpu && p.gpu > 0) ? PT.fmt(p.gpu, 1) : '-'; ctx.fillStyle = p.gpu > 12 ? C.purple : C.fade; }
@@ -61,8 +76,10 @@
         ctx.fillText(val, c.align === 'right' ? x + cw : x, cy);
         // CPU 迷你条在名称后
         if (c.key === 'name') {
-          const nameW = Math.min(ctx.measureText(val).width, cw - 14);
-          PT.hBar(ctx, x + nameW + 10, cy - 2, Math.max(0, cw - nameW - 16), 4, (p.cpu || 0) / maxCpu, p.cpu > 20 ? C.up : C.gold);
+          const nameW = ctx.measureText(val).width;
+          const barW = cw - nameW - 16;
+          // A bar narrower than its height would overflow the available gap.
+          if (barW >= 4) PT.hBar(ctx, x + nameW + 10, cy - 2, barW, 4, (p.cpu || 0) / maxCpu, p.cpu > 20 ? C.up : C.gold);
         }
         x += cw;
       }
