@@ -185,7 +185,7 @@
   ];
 
   const Demo = {
-    procs: [], tape: [],
+    procs: [], tape: [], candles: [],
     init() {
       const t = { t: 0, wall: 0, cpuName: 'Demo CPU', intervalMs: 1000, periodMs: 5000, redUp: true };
       t.metrics = DEMO_DEFS.map(d => {
@@ -213,6 +213,7 @@
         { name: '网络', load: 2, net: 0.6, total: 0.07, full: 7.2 }
       ] };
       this.tick = t;
+      this.updateCandles();
       S.demo = t;
     },
     step() {
@@ -254,23 +255,46 @@
       t.econ.total = (t.econ.total || 0) + sum * dt / 3600;
       t.econ.rate = sum;
       t.econ.peak = Math.max(t.econ.peak || 0, t.econ.rate);
-      // selected 映射
-      const sel = t.metrics.find(x => x.code === S.sel) || t.metrics[1];
-      t.selected = Object.assign({}, sel);
+      this.updateCandles();
     },
-    history() {
-      const m = (this.tick.metrics.find(x => x.code === S.sel) || this.tick.metrics[1]);
-      const n = 60, base = m.value, out = [];
-      let price = base * 0.995, bucket = Date.now() - n * 2000;
-      for (let i = 0; i < n; i++) {
-        const o = price;
-        price = Math.max(0.01, price + (Math.random() - 0.5) * base * 0.012);
-        const c = price;
-        const h = Math.max(o, c) * (1 + Math.random() * 0.004);
-        const l = Math.min(o, c) * (1 - Math.random() * 0.004);
-        out.push({ t: bucket + i * 2000, o, h, l, c, v: 20000 + Math.random() * 90000 });
+    updateCandles() {
+      const t = this.tick;
+      const metric = t.metrics.find(x => x.code === S.sel) || t.metrics[1];
+      const period = Number.isSafeInteger(S.period) && S.period > 0 ? S.period : 5000;
+      const reset = this.candles.length === 0 || t.selected.code !== metric.code || t.periodMs !== period;
+      t.selected = Object.assign({}, metric);
+      t.periodMs = period;
+
+      // 只有模拟采样更新K线；重绘不能改变已完成的模拟历史。
+      const n = 60, close = metric.value, bucket = Math.floor(Date.now() / period) * period;
+      const volume = () => 20000 + Math.random() * 90000;
+      if (reset) {
+        const out = [];
+        let price = close * 0.995;
+        for (let i = 0; i < n; i++) {
+          const o = price;
+          price = i === n - 1 ? close : Math.max(0.01, price + (Math.random() - 0.5) * close * 0.012);
+          const h = Math.max(o, price) * (1 + Math.random() * 0.004);
+          const l = Math.min(o, price) * (1 - Math.random() * 0.004);
+          out.push({ t: bucket - (n - 1 - i) * period, o, h, l, c: price, v: volume() });
+        }
+        this.candles = out;
+        return;
       }
-      return out;
+
+      const last = this.candles[this.candles.length - 1];
+      const v = volume() * Math.min(1, 1000 / period);
+      if (bucket > last.t) {
+        const o = last.c;
+        this.candles.push({ t: bucket, o, h: Math.max(o, close), l: Math.min(o, close), c: close, v });
+        this.candles.shift();
+      } else {
+        // 时钟向后跳时继续更新最后一根，避免把历史插成倒序。
+        last.h = Math.max(last.h, close);
+        last.l = Math.min(last.l, close);
+        last.c = close;
+        last.v += v;
+      }
     }
   };
 
@@ -330,7 +354,8 @@
     PT.card(ctx, pad, bodyY, leftW, chartH);
     const t = PT.tickOf(S);
     const selm = (t && t.selected) || {};
-    PT.cardTitle(ctx, pad + 16, bodyY + 22, leftW - 32, (selm.name || '行情') + '  ·  K 线', (S.period / 1000) + 's');
+    const chartPeriod = S.connected ? S.period : Demo.tick.periodMs;
+    PT.cardTitle(ctx, pad + 16, bodyY + 22, leftW - 32, (selm.name || '行情') + '  ·  K 线', (chartPeriod / 1000) + 's');
     // 标题右侧行情摘要
     const dec = selm.decimals === undefined ? 2 : selm.decimals;
     const chg = selm.chg || 0;
@@ -338,8 +363,7 @@
     PT.text(ctx, PT.fmt(selm.value, dec), pad + leftW - 96, bodyY + 22, '600 15px ' + F.num, C.textHi, 'right');
     PT.text(ctx, selm.chgText || '', pad + leftW - 16, bodyY + 22, '600 12px ' + F.num, col, 'right');
 
-    let candles = S.connected ? S.hist : null;
-    if (!candles || candles.length === 0) candles = S.connected ? null : Demo.history();
+    let candles = S.connected ? S.hist : Demo.candles;
     if (S.connected && (!candles || !candles.length)) {
       // 用 tick 里的 spark 兜底成走势
       const sp = selm.spark || [];
