@@ -133,6 +133,7 @@ for (const w of [190, 300, 440, 650]) {
     fetch: async url => {
       const { pathname } = new URL(url);
       if (pathname === '/api/tick') return new Promise(resolve => polls.push(tick => resolve(reply(tick))));
+      if (pathname === '/api/hello') return reply({ app: 'PerfTicker' });
       return reply({});
     },
   }));
@@ -176,6 +177,43 @@ for (const w of [190, 300, 440, 650]) {
   assert.equal(depth, 0);
 }
 
+// A successful JSON response from another local app is not a bridge.
+{
+  const helloPorts = [], tickPorts = [], sockets = [];
+  const payloads = new Map([
+    ['51789', { app: 'Other app', cpu: 'Wrong CPU' }],
+    ['51790', null],
+    ['51791', { app: 'PerfTicker', protocol: 1, cpu: 'Discovered CPU' }],
+  ]);
+  const reply = data => ({ ok: true, json: async () => data });
+  boot(vm.createContext({
+    ...context, window: { ...window, PT: undefined },
+    WebSocket: class { constructor(url) { sockets.push(new URL(url).port); } },
+    fetch: async url => {
+      const { pathname, port } = new URL(url);
+      if (pathname === '/api/hello') {
+        helloPorts.push(port);
+        return reply(payloads.get(port));
+      }
+      if (pathname === '/api/tick') {
+        tickPorts.push(port);
+        return reply({ t: 0, selected: { code: '000002', name: 'Discovered metric', value: 28 } });
+      }
+      assert.equal(pathname, '/api/history');
+      return reply({ code: '000002', period: 5000, candles: [] });
+    },
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(helloPorts, ['51789', '51790', '51791'], 'Skip unrelated successful JSON');
+  assert.deepEqual(sockets, ['51791']);
+  assert.deepEqual(tickPorts, ['51791']);
+  labels.clear();
+  frame();
+  assert.ok(labels.has('LIVE') && labels.has('Discovered CPU') && labels.has('Discovered metric'));
+  assert.ok(!labels.has('Wrong CPU'));
+  assert.equal(depth, 0);
+}
+
 // Slow discovery JSON uses the same deadline as its response headers.
 {
   let now = 0, serial = 0, slowSignal;
@@ -195,7 +233,7 @@ for (const w of [190, 300, 440, 650]) {
   };
   class Clock extends Date { static now() { return 1700000000000 + now; } }
   const reply = data => ({ ok: true, json: async () => data });
-  const hello = { selected: '000002', periodMs: 5000 };
+  const hello = { app: 'PerfTicker', selected: '000002', periodMs: 5000 };
   boot(vm.createContext({
     ...context, window: { ...window, PT: undefined }, Date: Clock,
     setTimeout: defer, clearTimeout: id => timers.delete(id),
@@ -242,7 +280,7 @@ boot(vm.createContext({
   WebSocket: class { constructor() { socket = this; } },
   fetch: async url => {
     const { pathname, searchParams } = new URL(url);
-    if (pathname === '/api/hello') return response({ selected: '000002', periodMs: 5000 });
+    if (pathname === '/api/hello') return response({ app: 'PerfTicker', selected: '000002', periodMs: 5000 });
     if (pathname === '/api/tick') return new Promise(resolve => { finishPoll = resolve; });
     const code = searchParams.get('code'), period = Number(searchParams.get('period'));
     return new Promise(resolve => pending.push({ code, period, reply: c =>
@@ -335,7 +373,7 @@ assert.equal(depth, 0);
       },
       fetch: async (url, options) => {
         const { pathname } = new URL(url);
-        if (pathname === '/api/hello') return reply({ selected: '000002', periodMs: 5000 });
+        if (pathname === '/api/hello') return reply({ app: 'PerfTicker', selected: '000002', periodMs: 5000 });
         if (pathname === '/api/tick') return reply(sample);
         assert.equal(pathname, '/api/history');
         requests++;
@@ -432,7 +470,7 @@ assert.equal(depth, 0);
       fetch: async url => {
         if (!bridge) return { ok: false };
         const path = new URL(url).pathname;
-        if (path === '/api/hello') return reply({ selected: '000001', periodMs: 10000 });
+        if (path === '/api/hello') return reply({ app: 'PerfTicker', selected: '000001', periodMs: 10000 });
         if (path === '/api/tick') return reply(tick);
         assert.equal(path, '/api/history');
         return reply(history);

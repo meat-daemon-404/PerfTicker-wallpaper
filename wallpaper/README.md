@@ -39,7 +39,7 @@ dotnet exec .\PerfTicker\bin\Debug\net10.0-windows\win-x64\PerfTicker.dll --sens
 
 启动后托盘出现「PerfTicker 数据桥」，并在
 `%LOCALAPPDATA%\PerfTicker\bridge.json` 写入 `{"url","port","protocol","pid"}`。
-浏览器打开 `http://127.0.0.1:51789/api/hello` 能返回 JSON 即成功。
+浏览器打开 `http://127.0.0.1:51789/api/hello`，JSON 中的 `app` 为 `PerfTicker` 即找到数据桥。
 
 **B. 直接开主程序**
 

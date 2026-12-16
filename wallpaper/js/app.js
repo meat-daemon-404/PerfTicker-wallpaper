@@ -36,6 +36,8 @@
           if (!r.ok) throw new Error('bad ' + r.status);
           return r.json();
         });
+        // 其它本地程序也可能在这个端口返回 JSON；只接受数据桥自报的应用名。
+        if (!hello || hello.app !== 'PerfTicker') continue;
         S.base = base; S.hello = hello; S.failCount = 0;
         connectWS(base);
         return;
