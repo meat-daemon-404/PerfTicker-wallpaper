@@ -565,6 +565,78 @@ for (const [width, height, dpr] of [
   assert.equal(depth, 0);
 }
 
+// A reduced preview can be below the compact breakpoint at high DPR.
+// Keep the backing canvas at its actual pixel size and fit all draw calls.
+{
+  let paint, resize, transform, painted = false;
+  const bounds = new Map();
+  const surface = {
+    ...ctx,
+    arcTo(_x1, _y1, _x2, _y2, radius) {
+      assert.ok(radius >= 0, 'Negative rounded-card radius');
+    },
+    setTransform(a, b, c, d, e, f) { painted = true; transform = [a, b, c, d, e, f]; },
+  };
+  const preview = { style: {}, getContext: () => surface };
+  const win = {
+    innerWidth: 320, innerHeight: 180, devicePixelRatio: 2,
+    addEventListener(event, callback) { if (event === 'resize') resize = callback; },
+  };
+  boot(vm.createContext({
+    ...context, window: win,
+    document: { ...context.document, documentElement: {
+      ...context.document.documentElement, clientWidth: 0, clientHeight: 0,
+    }, getElementById: () => preview },
+    setInterval() {}, requestAnimationFrame(fn) { paint = fn; },
+  }));
+  for (const name of ['drawTitleBar', 'drawIndexCards', 'drawCandles', 'drawProcTable',
+    'drawInstrument', 'drawCores', 'drawBook', 'drawTape', 'drawEconomy']) {
+    const draw = win.PT[name];
+    win.PT[name] = function (ctx, rect, ...args) {
+      bounds.set(name, rect);
+      return draw(ctx, rect, ...args);
+    };
+  }
+
+  assert.equal(typeof paint, 'function', 'Tiny initial frame stopped the render loop');
+  for (const [w, h, dpr, fitted] of [
+    [320, 180, 2, true], [640, 360, 2, true], [799, 519, 1, true],
+    [300, 810, 1, true], [0, 0, 1, false], [800, 520, 2, false],
+    [960, 540, 2, false], [1920, 1080, 1, false], [760, 1000, 1, false],
+  ]) {
+    Object.assign(win, { innerWidth: w, innerHeight: h, devicePixelRatio: dpr });
+    resize();
+    bounds.clear();
+    labels.clear();
+    painted = false;
+    paint();
+    assert.equal(preview.width, w * dpr);
+    assert.equal(preview.height, h * dpr);
+    assert.equal(preview.style.width, w + 'px');
+    assert.equal(preview.style.height, h + 'px');
+    if (!w || !h) {
+      assert.equal(painted, false, 'Do not draw an empty viewport');
+      assert.equal(bounds.size, 0);
+      continue;
+    }
+    assert.equal(bounds.size, 9);
+    assert.ok(painted);
+    const [a, b, c, d, e, f] = transform;
+    assert.ok(a > 0 && a === d && b === 0 && c === 0 && e === 0 && f === 0);
+    assert.ok(fitted ? a < dpr : a === dpr, 'Only unusable previews should be scaled');
+    for (const [name, r] of bounds) {
+      assert.ok(r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0
+        && a * (r.x + r.w) <= preview.width + 1e-8
+        && a * (r.y + r.h) <= preview.height + 1e-8, name + ' is outside the backing canvas');
+    }
+    for (const text of ['PerfTicker', 'MA20', '进程监控', '处理器核心',
+      '五档盘口 · 活跃进程', '逐笔成交 · 事件', '营收中心', '离线演示']) {
+      assert.ok(labels.has(text), 'Missing preview label: ' + text);
+    }
+    assert.equal(depth, 0);
+  }
+}
+
 // At desktop size, a 12-column grid could give tall core counts negative
 // load heights. Dense mode keeps every track and labels only when they fit.
 for (const n of [128, 192, 256, 384]) {

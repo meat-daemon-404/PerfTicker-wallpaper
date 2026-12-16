@@ -299,38 +299,10 @@
   };
 
   /* ── 布局与渲染 ───────────────────────────────── */
-  let cssW = 0, cssH = 0, dpr = 1;
+  const COMPACT_MIN_W = 800, COMPACT_MIN_H = 520;
+  let layout = null, scale = 1, dpr = 1;
 
-  function resize() {
-    dpr = window.devicePixelRatio || 1;
-    cssW = window.innerWidth || document.documentElement.clientWidth;
-    cssH = window.innerHeight || document.documentElement.clientHeight;
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
-    canvas.style.width = cssW + 'px';
-    canvas.style.height = cssH + 'px';
-  }
-
-  function drawBg() {
-    const g = ctx.createLinearGradient(0, 0, cssW * 0.4, cssH);
-    g.addColorStop(0, '#070a10'); g.addColorStop(0.55, C.bg); g.addColorStop(1, '#05070b');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, cssW, cssH);
-    // 极淡径向光
-    const rad = ctx.createRadialGradient(cssW * 0.5, -cssH * 0.1, 0, cssW * 0.5, -cssH * 0.1, cssH * 1.1);
-    rad.addColorStop(0, 'rgba(77,141,255,0.05)');
-    rad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = rad;
-    ctx.fillRect(0, 0, cssW, cssH);
-  }
-
-  function render() {
-    // 壁纸恢复绘制时，定时轮询可能尚未运行，不能先闪出旧读数。
-    if (S.connected && !recent(lastTickAt)) clearTick();
-    const W = cssW, H = cssH;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawBg();
-
+  function measureLayout(W, H) {
     const normalPad = PT.clamp(W * 0.012, 10, 26);
     const normalGap = PT.clamp(W * 0.007, 7, 16);
     const titleH = PT.clamp(H * 0.062, 44, 62);
@@ -343,8 +315,60 @@
     const normalTapeH = PT.clamp(normalBodyH * 0.155, 110, 168);
     const normalEconH = PT.clamp(normalBodyH * 0.135, 96, 150);
     const normalBookH = normalBodyH - normalInstH - normalCoresH - normalTapeH - normalEconH - normalGap * 4;
+    const normalRightW = PT.clamp(W * 0.265, 300, 540);
+    const normalLeftW = W - normalPad * 2 - normalRightW - normalGap;
+    return { W, H, normalPad, normalGap, titleH, normalStripH,
+      normalInstH, normalCoresH, normalTapeH, normalEconH, normalBookH, normalRightW, normalLeftW };
+  }
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    const cssW = window.innerWidth || document.documentElement.clientWidth;
+    const cssH = window.innerHeight || document.documentElement.clientHeight;
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = cssW + 'px';
+    canvas.style.height = cssH + 'px';
+    layout = null;
+    scale = 1;
+    if (!(cssW > 0 && cssH > 0)) return;
+
+    layout = measureLayout(cssW, cssH);
+    // A short preview can clip the fixed-height cards; a very narrow one
+    // can run out of space even for the two 16px left-card side insets.
+    if (layout.normalBookH < 90 || layout.normalLeftW <= 32) {
+      scale = Math.min(1, cssW / COMPACT_MIN_W, cssH / COMPACT_MIN_H);
+      if (scale < 1) {
+        layout = measureLayout(Math.max(COMPACT_MIN_W, cssW / scale),
+          Math.max(COMPACT_MIN_H, cssH / scale));
+      }
+    }
+  }
+
+  function drawBg(W, H) {
+    const g = ctx.createLinearGradient(0, 0, W * 0.4, H);
+    g.addColorStop(0, '#070a10'); g.addColorStop(0.55, C.bg); g.addColorStop(1, '#05070b');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // 极淡径向光
+    const rad = ctx.createRadialGradient(W * 0.5, -H * 0.1, 0, W * 0.5, -H * 0.1, H * 1.1);
+    rad.addColorStop(0, 'rgba(77,141,255,0.05)');
+    rad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function render() {
+    // 壁纸恢复绘制时，定时轮询可能尚未运行，不能先闪出旧读数。
+    if (S.connected && !recent(lastTickAt)) clearTick();
+    if (!layout) return;
+    const { W, H, normalPad, normalGap, titleH, normalStripH, normalInstH,
+      normalCoresH, normalTapeH, normalEconH, normalBookH, normalRightW } = layout;
+    ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+    drawBg(W, H);
+
     // Reflow only when the ordinary column cannot leave a readable book card.
-    const compact = W >= 800 && H >= 520 && normalBookH < 90;
+    const compact = W >= COMPACT_MIN_W && H >= COMPACT_MIN_H && normalBookH < 90;
     const pad = compact ? Math.min(normalPad, 12) : normalPad;
     const gap = compact ? 6 : normalGap;
     const innerW = W - pad * 2;
@@ -358,7 +382,7 @@
     PT.drawIndexCards(ctx, { x: pad, y: stripY, w: innerW, h: stripH }, S, ['000001', '000002', '000003'], compact);
 
     // 分栏
-    const rightW = compact ? PT.clamp(innerW * 0.38, 290, 540) : PT.clamp(W * 0.265, 300, 540);
+    const rightW = compact ? PT.clamp(innerW * 0.38, 290, 540) : normalRightW;
     const leftW = innerW - rightW - gap;
     // Move the event feed under the left column rather than shrinking all text.
     const compactTapeH = PT.clamp(Math.round(bodyH * 0.18), 68, 102);
