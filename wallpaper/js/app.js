@@ -48,7 +48,7 @@
   let tickSequence = 0, lastTickSequence = 0;
 
   // 桥每秒推帧；暂停或慢采样时 t 可以重复，按有效帧到达时间判断。
-  const STALE_MS = 5000, POLL_TIMEOUT_MS = 1500;
+  const STALE_MS = 5000, POLL_TIMEOUT_MS = 1500, HISTORY_TIMEOUT_MS = 2000;
   let lastTickAt = null, lastPushAt = null;
 
   function recent(at, limit = STALE_MS) {
@@ -113,11 +113,15 @@
 
   async function pollHistory() {
     if (!S.base) return;
-    const request = ++S.historyRequest;
+    const request = ++S.historyRequest, startedAt = Date.now();
     try {
-      const r = await withTimeout(S.base + '/api/history?code=' + encodeURIComponent(S.sel) + '&period=' + S.period, 2000);
-      if (!r.ok) return;
-      const h = await r.json();
+      const url = S.base + '/api/history?code=' + encodeURIComponent(S.sel) + '&period=' + S.period;
+      const h = await withTimeout(url, HISTORY_TIMEOUT_MS, r => {
+        if (!r.ok) throw new Error('bad ' + r.status);
+        return r.json();
+      });
+      // 后台恢复时响应可能先于超时回调，不能接纳过期历史。
+      if (!recent(startedAt, HISTORY_TIMEOUT_MS)) return;
       // 快速 A → B → A 后，第一次 A 的迟到结果也不能覆盖新图。
       if (request !== S.historyRequest || h.code !== S.sel || h.period !== S.period) return;
       S.hist = h.candles || [];

@@ -277,6 +277,135 @@ frame();
 assert.deepEqual(closes, [3.55]);
 assert.equal(depth, 0);
 
+// A history request's 2 s budget includes both headers and the JSON body.
+// If the wallpaper resumes before its timers, a late body is still stale.
+{
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  async function runHistory(headers, body, resumeLate = false, established = false) {
+    let now = 0, serial = 0, push, signal, finishBody, closes;
+    const timers = new Map();
+    const reply = data => ({ ok: true, json: async () => data });
+    const sample = { t: 0, selected: { code: '000002', spark: [7, 8] }, periodMs: 5000 };
+    const history = { code: '000002', period: 5000,
+      candles: [93, 94].map((c, t) => ({ t, c, o: c, h: c + 1, l: c - 1, v: 1 })) };
+    const previous = { ...history, candles: history.candles.map(bar => ({ ...bar, c: bar.c - 1 })) };
+    const defer = (fn, ms) => {
+      const id = ++serial;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    };
+    const advanceTo = async until => {
+      while (true) {
+        const next = [...timers].filter(([, timer]) => timer.at <= until)
+          .sort(([, a], [, b]) => a.at - b.at)[0];
+        if (!next) break;
+        const [id, timer] = next;
+        timers.delete(id);
+        now = timer.at;
+        timer.fn();
+        await flush();
+      }
+      now = until;
+    };
+    const pending = (ms, signal, deliver) => new Promise((resolve, reject) => {
+      if (signal.aborted) { reject(signal.reason); return; }
+      const id = defer(finish, ms);
+      function abort() {
+        timers.delete(id);
+        reject(signal.reason);
+      }
+      function finish() {
+        timers.delete(id);
+        signal.removeEventListener('abort', abort);
+        resolve(deliver());
+      }
+      signal.addEventListener('abort', abort, { once: true });
+      if (resumeLate) finishBody = finish;
+    });
+    const live = { ...window, PT: undefined };
+    let requests = 0;
+    boot(vm.createContext({
+      ...context, window: live,
+      Date: class extends Date { static now() { return 1700000000000 + now; } },
+      setTimeout: defer, clearTimeout: id => timers.delete(id),
+      WebSocket: class {
+        constructor() {
+          push = () => this.onmessage({ data: JSON.stringify(sample) });
+        }
+      },
+      fetch: async (url, options) => {
+        const { pathname } = new URL(url);
+        if (pathname === '/api/hello') return reply({ selected: '000002', periodMs: 5000 });
+        if (pathname === '/api/tick') return reply(sample);
+        assert.equal(pathname, '/api/history');
+        requests++;
+        if (established && requests === 1) return reply(previous);
+        if (requests > (established ? 2 : 1)) return reply(history);
+        signal = options.signal;
+        return pending(headers, signal, () => ({
+          ok: true, json: () => pending(body, signal, () => history)
+        }));
+      }
+    }));
+    const drawCandles = live.PT.drawCandles;
+    live.PT.drawCandles = (ctx, rect, candles, opts) => {
+      closes = Array.from(candles, bar => bar.c);
+      drawCandles(ctx, rect, candles, opts);
+    };
+    const draw = () => { frame(); assert.equal(depth, 0); return closes; };
+    await flush();
+    assert.equal(requests, 1);
+    if (established) {
+      assert.deepEqual(draw(), [92, 93]);
+      now = 4100;
+      push();
+      await flush();
+      assert.equal(requests, 2);
+      assert.deepEqual(draw(), [92, 93], 'Keep existing history during its refresh');
+    } else {
+      assert.deepEqual(draw(), [7, 8], 'Live spark fallback while history is pending');
+    }
+    const started = now;
+
+    if (resumeLate) {
+      await advanceTo(started + headers);
+      now = started + headers + body;
+      finishBody(); // Response microtask arrives before delayed timer.
+      await flush();
+    } else {
+      await advanceTo(started + Math.max(2000, headers + body));
+    }
+    const observed = { aborted: signal.aborted, candles: draw() };
+    now = started + 4100;
+    push();
+    await flush();
+    assert.equal(requests, established ? 3 : 2, 'History can refresh after a failed request');
+    assert.deepEqual(draw(), [93, 94], 'A healthy refresh reaches the real renderer');
+    return observed;
+  }
+
+  const observed = [
+    await runHistory(15, 35),
+    await runHistory(800, 1199),
+    await runHistory(25, 1975),
+    await runHistory(25, 2500),
+    await runHistory(1000, 1350),
+    await runHistory(2100, 10),
+    await runHistory(25, 2475, true),
+    await runHistory(25, 2500, false, true)
+  ];
+  assert.deepEqual(observed, [
+    { aborted: false, candles: [93, 94] },
+    { aborted: false, candles: [93, 94] },
+    { aborted: true, candles: [7, 8] },
+    { aborted: true, candles: [7, 8] },
+    { aborted: true, candles: [7, 8] },
+    { aborted: true, candles: [7, 8] },
+    { aborted: false, candles: [7, 8] },
+    { aborted: true, candles: [92, 93] }
+  ]);
+}
+
 // This is a source-level check, not a test of the running Windows service.
 assert.match(read('PerfTicker/Bridge.cs'), /new TcpListener\(IPAddress\.Loopback,/);
 console.log('[OK] Wallpaper assets, offline frames, formatters, and bridge source checked.');
