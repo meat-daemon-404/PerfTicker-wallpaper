@@ -565,6 +565,35 @@ for (const [width, height, dpr] of [
   assert.equal(depth, 0);
 }
 
+// At desktop size, a 12-column grid could give tall core counts negative
+// load heights. Dense mode keeps every track and labels only when they fit.
+for (const n of [128, 192, 256, 384]) {
+  const card = { x: 11, y: 21, w: 470, h: 156 };
+  const bars = [], texts = [];
+  const canvas = {
+    ...ctx,
+    fillRect(...args) { bars.push(args); },
+    fillText(text) { texts.push(text); },
+    measureText(text) { return { width: String(text).length * 5.5 }; },
+  };
+  const loads = Array.from({ length: n }, (_, i) => i % 2 ? 100 : 0);
+  PT.drawCores(canvas, card, { connected: true, tick: { coresPct: loads } }, false);
+  assert.equal(bars.length, 2 * n);
+  for (let i = 0; i < n; i++) {
+    const [x, y, width, height] = bars[2 * i];
+    assert.ok(width > 0 && height > 0 && x >= card.x && y >= card.y &&
+      x + width <= card.x + card.w && y + height <= card.y + card.h);
+    assert.equal(bars[2 * i + 1][3], loads[i] ? height : 0);
+  }
+  if (n === 128) {
+    assert.ok(texts.includes('128 核') && texts.includes('128'));
+  }
+  if (n === 384) {
+    assert.ok(texts.includes('384 核 · 编号隐藏') && !texts.includes('384'));
+  }
+  assert.equal(depth, 0);
+}
+
 // This is a source-level check, not a test of the running Windows service.
 assert.match(read('PerfTicker/Bridge.cs'), /new TcpListener\(IPAddress\.Loopback,/);
 console.log('[OK] Wallpaper assets, offline frames, formatters, and bridge source checked.');

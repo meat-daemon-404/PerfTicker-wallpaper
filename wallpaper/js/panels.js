@@ -134,29 +134,49 @@
     const t = PT.tickOf(S);
     PT.card(ctx, r.x, r.y, r.w, r.h);
     const pct = (t && t.coresPct) || [];
-    PT.cardTitle(ctx, r.x + 16, r.y + 20, r.w - 32, '处理器核心', pct.length ? (pct.length + ' 核') : '');
+    const width = r.w - 32;
+    const top = r.y + (compact ? 30 : 38), availH = r.h - (compact ? 36 : 50);
+    const maxRowsCols = Math.ceil(pct.length / 2);
+    let cols = Math.min(compact ? Math.floor(width / 15) : 12, maxRowsCols);
+    // Ordinary bars reserve 14 px below each row start. Reflow only when
+    // that leaves no room for positive load height, keeping compact unchanged.
+    const dense = !compact && pct.length > 0 && availH <= 14 * Math.ceil(pct.length / cols);
+    let title = pct.length ? (pct.length + ' 核') : '';
+    if (!dense) PT.cardTitle(ctx, r.x + 16, r.y + 20, width, '处理器核心', title);
     if (!pct.length) return;
     ctx.save();
-    const top = r.y + (compact ? 30 : 38), availH = r.h - (compact ? 36 : 50);
-    const cols = Math.min(compact ? Math.floor((r.w - 32) / 15) : 12, Math.ceil(pct.length / 2));
+    let denseLabels = false;
+    if (dense) {
+      const fit = minWidth => Math.min(maxRowsCols, Math.max(1, Math.floor(width / minWidth)));
+      ctx.font = '9px ' + F.mono;
+      cols = fit(Math.max(15, ctx.measureText(String(pct.length)).width + 4));
+      denseLabels = availH >= 15 * Math.ceil(pct.length / cols);
+      if (!denseLabels) {
+        cols = fit(12);
+        title += ' · 编号隐藏';
+      }
+      PT.cardTitle(ctx, r.x + 16, r.y + 20, width, '处理器核心', title);
+    }
     const rows = Math.ceil(pct.length / cols);
-    const cellW = (r.w - 32) / cols;
+    const cellW = width / cols;
     const cellH = availH / rows;
-    const labels = !compact || cellH >= 14;
-    const trackH = compact ? Math.max(1, cellH - (labels ? 10 : 2)) : cellH - 12;
+    const labels = dense ? denseLabels : (!compact || cellH >= 14);
+    const insetY = dense ? Math.min(2, cellH / 4) : 2;
+    const trackH = dense ? cellH - (labels ? 14 : 2 * insetY)
+      : compact ? Math.max(1, cellH - (labels ? 10 : 2)) : cellH - 12;
     for (let i = 0; i < pct.length; i++) {
       const c = i % cols, ro = Math.floor(i / cols);
       const x = r.x + 16 + c * cellW;
       const y = top + ro * cellH;
       const v = PT.clamp(pct[i] / 100, 0, 1);
-      const bh = (compact ? trackH : cellH - 14) * v;
+      const bh = ((compact || dense) ? trackH : cellH - 14) * v;
       // 轨道
       ctx.fillStyle = C.panelSoft;
-      ctx.fillRect(x + 2, y + 2, cellW - 6, trackH);
+      ctx.fillRect(x + 2, y + insetY, cellW - 6, trackH);
       // 值
       const col = v > 0.75 ? C.up : v > 0.4 ? C.warn : C.down;
       ctx.fillStyle = col;
-      ctx.fillRect(x + 2, y + 2 + (trackH - bh), cellW - 6, bh);
+      ctx.fillRect(x + 2, y + insetY + (trackH - bh), cellW - 6, bh);
       if (labels) {
         ctx.font = '9px ' + F.mono; ctx.fillStyle = C.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
         ctx.fillText(String(i + 1), x + cellW / 2, y + cellH - (compact ? 9 : 11));
