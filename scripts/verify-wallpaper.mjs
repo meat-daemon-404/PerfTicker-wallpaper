@@ -406,6 +406,128 @@ assert.equal(depth, 0);
   ]);
 }
 
+// Demo candles belong to the sampling clock, not the wallpaper frame clock.
+{
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  async function demoFixture(bridge = false) {
+    let now = 1700000000000, seed = 612, bars, selected, chart, randomCalls = 0;
+    const sample = { t: 1, periodMs: 10000, selected: { code: '000001', name: 'Live metric', value: 12 } };
+    let tick = bridge ? sample : null;
+    const history = { code: '000001', period: 10000,
+      candles: [11, 12].map((c, t) => ({ t, o: c, h: c + 1, l: c - 1, c, v: 1 })) };
+    const math = Object.create(Math);
+    math.random = () => {
+      randomCalls++;
+      return (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296;
+    };
+    const reply = body => ({ ok: true, json: async () => body });
+    const live = { ...window, PT: undefined };
+    boot(vm.createContext({
+      ...context, window: live, Math: math,
+      Date: class extends Date {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+        static now() { return now; }
+      },
+      WebSocket: class {},
+      fetch: async url => {
+        if (!bridge) return { ok: false };
+        const path = new URL(url).pathname;
+        if (path === '/api/hello') return reply({ selected: '000001', periodMs: 10000 });
+        if (path === '/api/tick') return reply(tick);
+        assert.equal(path, '/api/history');
+        return reply(history);
+      }
+    }));
+    const { drawCandles, drawInstrument, cardTitle } = live.PT;
+    live.PT.drawCandles = (ctx, rect, candles, opts) => {
+      bars = JSON.parse(JSON.stringify(candles));
+      drawCandles(ctx, rect, candles, opts);
+    };
+    live.PT.drawInstrument = (ctx, rect, state) => {
+      selected = live.PT.tickOf(state)?.selected?.value;
+      drawInstrument(ctx, rect, state);
+    };
+    live.PT.cardTitle = (ctx, x, y, w, title, right) => {
+      if (title.endsWith('K 线')) chart = [title, right];
+      cardTitle(ctx, x, y, w, title, right);
+    };
+    await flush();
+    const nextSample = advance, nextFrame = frame;
+    return {
+      draw() { nextFrame(); assert.equal(depth, 0); return { bars, selected, chart }; },
+      shift(ms) { now += ms; },
+      rng: () => randomCalls,
+      setLive(ok) { tick = ok ? sample : null; },
+      async update() { nextSample(); await flush(); },
+    };
+  }
+
+  const runDemo = async repaintCount => {
+    const screen = await demoFixture();
+    const start = screen.draw();
+    assert.equal(start.bars.length, 60);
+    assert.deepEqual(start.chart, ['CPU 负载  ·  K 线', '5s']);
+    assert.equal(start.bars.at(-1).c, start.selected);
+    const state = [start];
+    for (let n = 1; n <= 8; n++) {
+      const before = screen.draw(), initialCalls = screen.rng();
+      for (let i = 0; i < repaintCount; i++) {
+        screen.shift(1000 / repaintCount);
+        assert.deepEqual(screen.draw(), before, 'No chart sample arrived during paint');
+      }
+      assert.equal(screen.rng(), initialCalls, 'Painting must not advance demo randomness');
+      await screen.update();
+      const after = screen.draw();
+      assert.equal(after.bars.length, 60);
+      assert.equal(after.bars.at(-1).c, after.selected);
+      if (n === 5) {
+        assert.deepEqual(after.bars.slice(0, -1), before.bars.slice(1));
+        assert.equal(after.bars.at(-1).t - before.bars.at(-1).t, 5000);
+      } else {
+        assert.deepEqual(after.bars.slice(0, -1), before.bars.slice(0, -1));
+        assert.equal(after.bars.at(-1).t, before.bars.at(-1).t);
+      }
+      for (const { o, h, l, c, v } of after.bars) {
+        assert.ok(l <= Math.min(o, c) && h >= Math.max(o, c) && v > 0);
+      }
+      state.push(after);
+    }
+    screen.shift(-20000);   // A corrected clock must not reorder the time series.
+    await screen.update();
+    const afterClock = screen.draw();
+    assert.deepEqual(afterClock.bars.slice(0,-1), state.at(-1).bars.slice(0,-1));
+    assert.equal(afterClock.bars.at(-1).t, state.at(-1).bars.at(-1).t);
+    screen.shift(90000);    // A paused sampler adds one observation, not fictitious bars.
+    await screen.update();
+    const afterPause = screen.draw();
+    assert.deepEqual(afterPause.bars.slice(0,-1), afterClock.bars.slice(1));
+    assert.ok(afterPause.bars.at(-1).t > afterClock.bars.at(-1).t);
+    return state;
+  };
+  assert.deepEqual(await runDemo(4), await runDemo(16), 'Refresh rate must not change sampled candles');
+
+  const screen = await demoFixture(true);
+  const live = screen.draw();
+  assert.deepEqual(live.chart, ['Live metric  ·  K 线', '10s']);
+  assert.deepEqual(live.bars.map(bar => bar.c), [11, 12]);
+
+  screen.shift(6000);
+  screen.setLive(false);
+  const beforeSample = screen.draw();
+  assert.deepEqual(beforeSample.chart, ['CPU 负载  ·  K 线', '5s']);
+  assert.equal(beforeSample.bars.at(-1).c, beforeSample.selected);
+  await screen.update();
+  const offline = screen.draw();
+  assert.deepEqual(offline.chart, ['CPU 综合指数  ·  K 线', '10s']);
+  assert.equal(offline.bars.at(-1).c, offline.selected);
+  assert.equal(offline.bars.at(-1).t - offline.bars.at(-2).t, 10000);
+
+  screen.setLive(true);
+  screen.shift(1000);
+  await screen.update();
+  assert.deepEqual(screen.draw(), live, 'No demo candles or labels can leak into a recovered live chart');
+}
+
 // This is a source-level check, not a test of the running Windows service.
 assert.match(read('PerfTicker/Bridge.cs'), /new TcpListener\(IPAddress\.Loopback,/);
 console.log('[OK] Wallpaper assets, offline frames, formatters, and bridge source checked.');
