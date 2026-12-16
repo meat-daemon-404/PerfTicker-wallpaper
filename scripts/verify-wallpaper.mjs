@@ -528,6 +528,43 @@ assert.equal(depth, 0);
   assert.deepEqual(screen.draw(), live, 'No demo candles or labels can leak into a recovered live chart');
 }
 
+// A small CSS viewport is supported by Wallpaper Engine even at DPR 2.
+// Check the actual render calls, not a separately reimplemented layout.
+for (const [width, height, dpr] of [
+  [800, 520, 2], [800, 600, 1], [959, 539, 2], [960, 540, 1],
+  [960, 540, 2], [961, 541, 2], [1024, 576, 2], [1280, 720, 1],
+]) {
+  const small = { ...window, innerWidth: width, innerHeight: height, devicePixelRatio: dpr, PT: undefined };
+  const bounds = new Map();
+  boot(vm.createContext({ ...context, window: small }));
+  for (const name of ['drawTitleBar', 'drawIndexCards', 'drawCandles', 'drawProcTable',
+    'drawInstrument', 'drawCores', 'drawBook', 'drawTape', 'drawEconomy']) {
+    const draw = small.PT[name];
+    small.PT[name] = function (ctx, rect, ...args) {
+      bounds.set(name, rect);
+      return draw(ctx, rect, ...args);
+    };
+  }
+  for (let i = 0; i < 10; i++) advance();
+  labels.clear();
+  frame();
+  assert.equal(canvas.width, width * dpr);
+  assert.equal(canvas.height, height * dpr);
+  assert.equal(bounds.size, 9);
+  for (const [name, r] of bounds) {
+    assert.ok(r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 &&
+      r.x + r.w <= width && r.y + r.h <= height - 18 + 1e-8, name + ' is clipped');
+  }
+  for (const text of ['PerfTicker', 'MA20', '进程监控', '处理器核心',
+    '五档盘口 · 活跃进程', '逐笔成交 · 事件', '营收中心', '模拟能耗成本']) {
+    assert.ok(labels.has(text), 'Missing panel text: ' + text);
+  }
+  const tape = bounds.get('drawTape'), table = bounds.get('drawProcTable');
+  assert.equal(tape.x, table.x);
+  assert.ok(tape.y >= table.y + table.h);
+  assert.equal(depth, 0);
+}
+
 // This is a source-level check, not a test of the running Windows service.
 assert.match(read('PerfTicker/Bridge.cs'), /new TcpListener\(IPAddress\.Loopback,/);
 console.log('[OK] Wallpaper assets, offline frames, formatters, and bridge source checked.');

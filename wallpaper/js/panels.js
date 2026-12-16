@@ -5,7 +5,7 @@
   PT.tickOf = function (S) { return (S.connected && S.tick) ? S.tick : S.demo; };
 
   /* 顶部标题栏 */
-  PT.drawTitleBar = function (ctx, r, S) {
+  PT.drawTitleBar = function (ctx, r, S, compact) {
     const t = PT.tickOf(S);
     ctx.save();
     PT.rr(ctx, r.x, r.y, r.w, r.h, 10);
@@ -40,7 +40,12 @@
     PT.text(ctx, d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), rx, cy + 13, '10px ' + F.mono, C.dim, 'right');
 
     // 连接状态胶囊
-    const pillW = 74, pillH = 20, pillX = rx - 150, pillY = cy - pillH / 2;
+    const pillW = 74, pillH = 20, pillY = cy - pillH / 2;
+    let pillX = rx - 150;
+    if (compact) {
+      ctx.font = '600 22px ' + F.mono;
+      pillX = rx - ctx.measureText(hh + ':' + mm + ':' + ss).width - pillW - 12;
+    }
     PT.rr(ctx, pillX, pillY, pillW, pillH, pillH / 2);
     ctx.fillStyle = S.connected ? 'rgba(0,192,139,0.14)' : 'rgba(255,169,64,0.14)'; ctx.fill();
     ctx.strokeStyle = S.connected ? C.down : C.warn; ctx.stroke();
@@ -68,7 +73,7 @@
   }
 
   /* 三大指数卡片 */
-  PT.drawIndexCards = function (ctx, r, S, codes) {
+  PT.drawIndexCards = function (ctx, r, S, codes, compact) {
     const t = PT.tickOf(S);
     const gap = 12;
     const n = codes.length;
@@ -80,22 +85,23 @@
       const m = metrics.find(mm => mm.code === codes[i]) || {};
       const chg = m.chg || 0;
       const col = chg > 0.0001 ? C.up : chg < -0.0001 ? C.down : C.flat;
-      PT.text(ctx, m.name || codes[i], x + 16, r.y + 20, '12px ' + F.ui, C.dim);
+      PT.text(ctx, m.name || codes[i], x + 16, r.y + (compact ? 14 : 20), '12px ' + F.ui, C.dim);
       // 大数值
       const dec = m.decimals === undefined ? 2 : m.decimals;
-      drawValue(ctx, PT.fmt(m.value, dec), m.unit, x + 16, r.y + r.h * 0.46, r.h, 12);
+      drawValue(ctx, PT.fmt(m.value, dec), m.unit, x + 16, r.y + (compact ? 35 : r.h * 0.46), r.h, 12);
       // 涨跌
       const chgText = m.chgText || ((chg >= 0 ? '+' : '') + PT.fmt(chg, dec) + '  ' + (m.chgPct >= 0 ? '+' : '') + PT.fmt(m.chgPct || 0, 2) + '%');
-      PT.text(ctx, chgText, x + 16, r.y + r.h * 0.70, '600 13px ' + F.num, col);
+      PT.text(ctx, chgText, x + 16, r.y + (compact ? 56 : r.h * 0.70), '600 13px ' + F.num, col);
       // 走势
       if (m.spark && m.spark.length > 1) {
-        PT.drawSpark(ctx, x + 12, r.y + r.h - 34, cw - 24, 26, m.spark, col);
+        if (compact) PT.drawSpark(ctx, x + cw * 0.64, r.y + r.h - 30, cw * 0.36 - 12, 20, m.spark, col);
+        else PT.drawSpark(ctx, x + 12, r.y + r.h - 34, cw - 24, 26, m.spark, col);
       }
     }
   };
 
   /* 当前标的详情 */
-  PT.drawInstrument = function (ctx, r, S) {
+  PT.drawInstrument = function (ctx, r, S, compact) {
     const t = PT.tickOf(S);
     PT.card(ctx, r.x, r.y, r.w, r.h);
     const m = (t && t.selected) || {};
@@ -107,38 +113,54 @@
     drawValue(ctx, PT.fmt(m.value, dec), m.unit, r.x + 16, r.y + r.h * 0.48, r.h, 13);
     PT.text(ctx, (m.chgText || PT.fmtSigned(chg, dec)), r.x + 16, r.y + r.h * 0.74, '600 14px ' + F.num, col);
     // 高/低
-    PT.text(ctx, '高 ' + PT.fmt(m.highPct === undefined ? 0 : m.highPct, 2) + '%', r.x + r.w * 0.55, r.y + r.h * 0.74, '11px ' + F.mono, C.dim);
-    PT.text(ctx, '低 ' + PT.fmt(m.lowPct === undefined ? 0 : m.lowPct, 2) + '%', r.x + r.w * 0.78, r.y + r.h * 0.74, '11px ' + F.mono, C.dim);
+    const high = '高 ' + PT.fmt(m.highPct === undefined ? 0 : m.highPct, 2) + '%';
+    const low = '低 ' + PT.fmt(m.lowPct === undefined ? 0 : m.lowPct, 2) + '%';
+    const detailY = r.y + r.h * 0.74, detailFont = '11px ' + F.mono;
+    if (compact) {
+      ctx.save();
+      ctx.font = detailFont;
+      const right = r.x + r.w - 16, highX = right - ctx.measureText(low).width - 10;
+      ctx.restore();
+      PT.text(ctx, high, highX, detailY, detailFont, C.dim, 'right');
+      PT.text(ctx, low, right, detailY, detailFont, C.dim, 'right');
+    } else {
+      PT.text(ctx, high, r.x + r.w * 0.55, detailY, detailFont, C.dim);
+      PT.text(ctx, low, r.x + r.w * 0.78, detailY, detailFont, C.dim);
+    }
   };
 
   /* 处理器核心网格 */
-  PT.drawCores = function (ctx, r, S) {
+  PT.drawCores = function (ctx, r, S, compact) {
     const t = PT.tickOf(S);
     PT.card(ctx, r.x, r.y, r.w, r.h);
     const pct = (t && t.coresPct) || [];
     PT.cardTitle(ctx, r.x + 16, r.y + 20, r.w - 32, '处理器核心', pct.length ? (pct.length + ' 核') : '');
     if (!pct.length) return;
     ctx.save();
-    const top = r.y + 38, availH = r.h - 50;
-    const cols = Math.min(12, Math.ceil(pct.length / 2));
+    const top = r.y + (compact ? 30 : 38), availH = r.h - (compact ? 36 : 50);
+    const cols = Math.min(compact ? Math.floor((r.w - 32) / 15) : 12, Math.ceil(pct.length / 2));
     const rows = Math.ceil(pct.length / cols);
     const cellW = (r.w - 32) / cols;
     const cellH = availH / rows;
+    const labels = !compact || cellH >= 14;
+    const trackH = compact ? Math.max(1, cellH - (labels ? 10 : 2)) : cellH - 12;
     for (let i = 0; i < pct.length; i++) {
       const c = i % cols, ro = Math.floor(i / cols);
       const x = r.x + 16 + c * cellW;
       const y = top + ro * cellH;
       const v = PT.clamp(pct[i] / 100, 0, 1);
-      const bh = (cellH - 14) * v;
+      const bh = (compact ? trackH : cellH - 14) * v;
       // 轨道
       ctx.fillStyle = C.panelSoft;
-      ctx.fillRect(x + 2, y + 2, cellW - 6, cellH - 12);
+      ctx.fillRect(x + 2, y + 2, cellW - 6, trackH);
       // 值
       const col = v > 0.75 ? C.up : v > 0.4 ? C.warn : C.down;
       ctx.fillStyle = col;
-      ctx.fillRect(x + 2, y + 2 + (cellH - 12 - bh), cellW - 6, bh);
-      ctx.font = '9px ' + F.mono; ctx.fillStyle = C.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-      ctx.fillText(String(i + 1), x + cellW / 2, y + cellH - 11);
+      ctx.fillRect(x + 2, y + 2 + (trackH - bh), cellW - 6, bh);
+      if (labels) {
+        ctx.font = '9px ' + F.mono; ctx.fillStyle = C.dim; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+        ctx.fillText(String(i + 1), x + cellW / 2, y + cellH - (compact ? 9 : 11));
+      }
     }
     ctx.restore();
   };

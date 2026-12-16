@@ -331,24 +331,40 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawBg();
 
-    const pad = PT.clamp(W * 0.012, 10, 26);
-    const gap = PT.clamp(W * 0.007, 7, 16);
-    const innerW = W - pad * 2;
+    const normalPad = PT.clamp(W * 0.012, 10, 26);
+    const normalGap = PT.clamp(W * 0.007, 7, 16);
     const titleH = PT.clamp(H * 0.062, 44, 62);
-    const stripH = PT.clamp(H * 0.115, 74, 108);
+    const normalStripH = PT.clamp(H * 0.115, 74, 108);
+    const normalStripY = normalPad * 0.7 + titleH + normalGap;
+    const normalBodyY = normalStripY + normalStripH + normalGap;
+    const normalBodyH = H - normalBodyY - normalPad;
+    const normalInstH = PT.clamp(normalBodyH * 0.19, 120, 176);
+    const normalCoresH = PT.clamp(normalBodyH * 0.19, 110, 170);
+    const normalTapeH = PT.clamp(normalBodyH * 0.155, 110, 168);
+    const normalEconH = PT.clamp(normalBodyH * 0.135, 96, 150);
+    const normalBookH = normalBodyH - normalInstH - normalCoresH - normalTapeH - normalEconH - normalGap * 4;
+    // Reflow only when the ordinary column cannot leave a readable book card.
+    const compact = W >= 800 && H >= 520 && normalBookH < 90;
+    const pad = compact ? Math.min(normalPad, 12) : normalPad;
+    const gap = compact ? 6 : normalGap;
+    const innerW = W - pad * 2;
+    const stripH = compact ? 70 : normalStripH;
     const titleY = pad * 0.7;
     const stripY = titleY + titleH + gap;
     const bodyY = stripY + stripH + gap;
-    const bodyH = H - bodyY - pad;
+    const bodyH = H - bodyY - (compact ? 18 : pad);
 
-    PT.drawTitleBar(ctx, { x: pad, y: titleY, w: innerW, h: titleH }, S);
-    PT.drawIndexCards(ctx, { x: pad, y: stripY, w: innerW, h: stripH }, S, ['000001', '000002', '000003']);
+    PT.drawTitleBar(ctx, { x: pad, y: titleY, w: innerW, h: titleH }, S, compact);
+    PT.drawIndexCards(ctx, { x: pad, y: stripY, w: innerW, h: stripH }, S, ['000001', '000002', '000003'], compact);
 
     // 分栏
-    const rightW = PT.clamp(W * 0.265, 300, 540);
+    const rightW = compact ? PT.clamp(innerW * 0.38, 290, 540) : PT.clamp(W * 0.265, 300, 540);
     const leftW = innerW - rightW - gap;
-    const chartH = Math.round((bodyH - gap) * 0.605);
-    const procH = bodyH - chartH - gap;
+    // Move the event feed under the left column rather than shrinking all text.
+    const compactTapeH = PT.clamp(Math.round(bodyH * 0.18), 68, 102);
+    const leftBodyH = bodyH - (compact ? compactTapeH + gap : 0);
+    const chartH = Math.round((leftBodyH - gap) * 0.605);
+    const procH = leftBodyH - chartH - gap;
 
     // 左：K线卡 + 进程表
     PT.card(ctx, pad, bodyY, leftW, chartH);
@@ -360,8 +376,13 @@
     const dec = selm.decimals === undefined ? 2 : selm.decimals;
     const chg = selm.chg || 0;
     const col = chg > 0.0001 ? C.up : chg < -0.0001 ? C.down : C.flat;
-    PT.text(ctx, PT.fmt(selm.value, dec), pad + leftW - 96, bodyY + 22, '600 15px ' + F.num, C.textHi, 'right');
-    PT.text(ctx, selm.chgText || '', pad + leftW - 16, bodyY + 22, '600 12px ' + F.num, col, 'right');
+    if (compact) {
+      PT.text(ctx, PT.fmt(selm.value, dec), pad + 16, bodyY + 40, '600 15px ' + F.num, C.textHi);
+      PT.text(ctx, selm.chgText || '', pad + leftW - 16, bodyY + 40, '600 12px ' + F.num, col, 'right');
+    } else {
+      PT.text(ctx, PT.fmt(selm.value, dec), pad + leftW - 96, bodyY + 22, '600 15px ' + F.num, C.textHi, 'right');
+      PT.text(ctx, selm.chgText || '', pad + leftW - 16, bodyY + 22, '600 12px ' + F.num, col, 'right');
+    }
 
     let candles = S.connected ? S.hist : Demo.candles;
     if (S.connected && (!candles || !candles.length)) {
@@ -369,22 +390,27 @@
       const sp = selm.spark || [];
       candles = sp.map((v, i) => ({ t: i, o: v, h: v, l: v, c: v, v: 0 }));
     }
-    PT.drawCandles(ctx, { x: pad, y: bodyY + 34, w: leftW, h: chartH - 42 }, candles, { decimals: dec });
+    const chartTop = compact ? 50 : 34;
+    PT.drawCandles(ctx, { x: pad, y: bodyY + chartTop, w: leftW, h: chartH - chartTop - 8 }, candles, { decimals: dec });
 
     PT.drawProcTable(ctx, { x: pad, y: bodyY + chartH + gap, w: leftW, h: procH }, S);
+    if (compact) PT.drawTape(ctx, { x: pad, y: bodyY + chartH + procH + gap * 2, w: leftW, h: compactTapeH }, S);
 
     // 右列
     const rx = pad + leftW + gap;
-    const instH = PT.clamp(bodyH * 0.19, 120, 176);
-    const coresH = PT.clamp(bodyH * 0.19, 110, 170);
-    const tapeH = PT.clamp(bodyH * 0.155, 110, 168);
-    const econH = PT.clamp(bodyH * 0.135, 96, 150);
-    const bookH = bodyH - instH - coresH - tapeH - econH - gap * 4;
+    const instH = compact ? 86 : normalInstH;
+    const coresH = compact ? 94 : normalCoresH;
+    const tapeH = compact ? 0 : normalTapeH;
+    const econH = compact ? 92 : normalEconH;
+    const bookH = bodyH - instH - coresH - tapeH - econH - gap * (compact ? 3 : 4);
+    const visibleBookH = compact ? bookH : Math.max(90, bookH);
     let y = bodyY;
-    PT.drawInstrument(ctx, { x: rx, y: y, w: rightW, h: instH }, S); y += instH + gap;
-    PT.drawCores(ctx, { x: rx, y: y, w: rightW, h: coresH }, S); y += coresH + gap;
-    PT.drawBook(ctx, { x: rx, y: y, w: rightW, h: Math.max(90, bookH) }, S); y += Math.max(90, bookH) + gap;
-    PT.drawTape(ctx, { x: rx, y: y, w: rightW, h: tapeH }, S); y += tapeH + gap;
+    PT.drawInstrument(ctx, { x: rx, y: y, w: rightW, h: instH }, S, compact); y += instH + gap;
+    PT.drawCores(ctx, { x: rx, y: y, w: rightW, h: coresH }, S, compact); y += coresH + gap;
+    PT.drawBook(ctx, { x: rx, y: y, w: rightW, h: visibleBookH }, S); y += visibleBookH + gap;
+    if (!compact) {
+      PT.drawTape(ctx, { x: rx, y: y, w: rightW, h: tapeH }, S); y += tapeH + gap;
+    }
     PT.drawEconomy(ctx, { x: rx, y: y, w: rightW, h: econH }, S);
 
     // 离线水印
