@@ -80,6 +80,9 @@
     const step = plotW / n;
     const bodyW = Math.max(1.5, Math.min(step * 0.62, 14));
 
+    const upColor = PT.changeColor(1, opts.redUp);
+    const downColor = PT.changeColor(-1, opts.redUp);
+
     // 成交量区
     let vmax = 0; for (const c of candles) vmax = Math.max(vmax, c.v || 0);
     const volTop = y + padT + plotH + 10;
@@ -89,7 +92,7 @@
         const c = candles[i];
         const cx = x + padL + step * (i + 0.5);
         const bh = (c.v / vmax) * volH;
-        ctx.fillStyle = (c.c >= c.o ? C.up : C.down) + '66';
+        ctx.fillStyle = (c.c >= c.o ? upColor : downColor) + '66';
         ctx.fillRect(cx - bodyW / 2, volTop + volH - bh, bodyW, bh);
       }
     }
@@ -99,7 +102,7 @@
       const c = candles[i];
       const cx = x + padL + step * (i + 0.5);
       const up = c.c >= c.o;
-      const col = up ? C.up : C.down;
+      const col = up ? upColor : downColor;
       ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
       // 影线
       ctx.beginPath();
@@ -135,7 +138,7 @@
 
     // 末价标记
     const last = candles[n - 1];
-    const lastCol = last.c >= last.o ? C.up : C.down;
+    const lastCol = last.c >= last.o ? upColor : downColor;
     const ly = yOf(last.c);
     ctx.strokeStyle = lastCol + '80'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x + padL, ly); ctx.lineTo(x + padL + plotW, ly); ctx.stroke();

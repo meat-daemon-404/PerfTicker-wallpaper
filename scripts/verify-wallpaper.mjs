@@ -61,6 +61,53 @@ assert.ok(labels.has('MA20') && labels.has('CPU 负载') && labels.has('营收�
 PT.drawCores(ctx, { x: 0, y: 0, w: 400, h: 150 }, { connected: true, tick: {} });
 assert.equal(depth, 0, 'Unbalanced Canvas save');
 
+// The wallpaper follows color changes in valid ticks even when sampling is paused.
+{
+  const paints = [], bodies = [];
+  const canvas = { style: {}, getContext: () => ({
+    ...ctx, fillText(s) { paints.push([s, this.fillStyle]); },
+    fillRect() { if (this.fillStyle === PT.C.up || this.fillStyle === PT.C.down) bodies.push(this.fillStyle); },
+  }) };
+  const selected = { code: '000002', value: 2, chg: 1, chgText: 'fixture gain' };
+  const metrics = [selected, { code: '000001', value: 2, chg: -1, chgText: 'fixture loss' }];
+  const hello = { app: 'PerfTicker', selected: '000002', periodMs: 5000 };
+  const candles = [3, 2, 1].map(c => ({ o: 2, h: 3, l: 1, c, v: 1 }));
+  const reply = data => ({ ok: true, json: async () => data });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const live = { ...window, PT: undefined };
+  let socket, historyCalls = 0;
+  boot(vm.createContext({
+    ...context, window: live,
+    document: { ...context.document, getElementById: () => canvas },
+    WebSocket: class { constructor() { socket = this; } },
+    fetch: async url => {
+      const { pathname } = new URL(url);
+      if (pathname === '/api/hello') return reply(hello);
+      if (pathname === '/api/tick') return reply(null);
+      assert.equal(pathname, '/api/history'); historyCalls++;
+      return reply({ code: '000002', period: 5000, candles });
+    },
+  }));
+  await flush();
+  for (const redUp of [true, false, true, undefined, 'false']) {
+    socket.onmessage({ data: JSON.stringify({ t: 1, redUp, selected, metrics,
+      tape: [{ text: 'fixture status', color: 'down' }] }) });
+    await flush();
+    paints.length = bodies.length = 0;
+    frame();
+    const up = redUp === false ? PT.C.down : PT.C.up;
+    const down = redUp === false ? PT.C.up : PT.C.down;
+    const colors = s => paints.filter(([label]) => label === s).map(([,color]) => color);
+    assert.deepEqual(colors('fixture gain'), [up, up, up], 'Positive metric must follow redUp');
+    assert.deepEqual(colors('fixture loss'), [down], 'Negative metric must follow redUp');
+    assert.deepEqual(bodies, [up, up, down], 'Candle bodies must follow redUp');
+    assert.deepEqual(colors('LIVE'), [PT.C.down], 'LIVE stays green');
+    assert.deepEqual(colors('fixture status'), [PT.C.down], 'Tape stays unchanged');
+  }
+  assert.equal(historyCalls, 1, 'Palette changes should not reload candle history');
+  assert.equal(depth, 0);
+}
+
 // Use font-sensitive metrics: the renderer must measure the number before
 // switching to the smaller unit font or restoring the caller's font.
 const lines = [];
