@@ -167,6 +167,7 @@ for (const w of [190, 300, 440, 650]) {
   class Clock extends Date { static now() { return now; } }
   const reply = data => ({ ok: true, json: async () => data });
   const flush = () => new Promise(resolve => setImmediate(resolve));
+  const hello = { app: 'PerfTicker', cpu: 'Fixture CPU', gpu: 'Fixture GPU' };
   const sample = name => ({ t: 0, intervalMs: 20000, selected: { code: '000002', name, value: 0 } });
   boot(vm.createContext({
     ...context, window: { ...window, PT: undefined }, Date: Clock,
@@ -180,35 +181,47 @@ for (const w of [190, 300, 440, 650]) {
     fetch: async url => {
       const { pathname } = new URL(url);
       if (pathname === '/api/tick') return new Promise(resolve => polls.push(tick => resolve(reply(tick))));
-      if (pathname === '/api/hello') return reply({ app: 'PerfTicker' });
+      if (pathname === '/api/hello') return reply(hello);
       return reply({});
     },
   }));
   await flush();
   const draw = () => { labels.clear(); frame(); };
+  const assertDemoNames = () => {
+    assert.ok(labels.has('Demo CPU') && labels.has('Demo GPU'), 'Demo header must use demo device names');
+    assert.ok(!labels.has('Fixture CPU') && !labels.has('Fixture GPU'));
+  };
+  draw();
+  assertDemoNames(); // A discovered HTTP bridge hasn't delivered a snapshot.
   const first = sockets[0];
   first.open();
+  first.sendFrame(hello);
+  draw();
+  assertDemoNames(); // An open socket and hello still aren't a live snapshot.
   for (let i = 0; i < 21; i++) {
     first.sendFrame(sample('slow sampler'));
     now += 1000;
     advance();
   }
-  first.sendFrame({ app: 'PerfTicker' });
+  first.sendFrame(hello);
   first.sendFrame({});
   now += 3999;
   advance();
   draw();
   assert.ok(labels.has('LIVE') && labels.has('slow sampler'));
+  assert.ok(labels.has('Fixture CPU') && labels.has('Fixture GPU'));
   assert.equal(polls.length, 1, 'A healthy push should suppress polling');
   now++;
   draw(); // Rendering can resume before background timers.
   assert.ok(!labels.has('LIVE') && !labels.has('slow sampler') && labels.has('离线演示'));
+  assertDemoNames();
   advance();
   assert.equal(polls.length, 2, 'Silent socket still suppresses HTTP fallback');
   polls[1](sample('HTTP recovery'));
   await flush();
   draw();
   assert.ok(labels.has('LIVE') && labels.has('HTTP recovery'));
+  assert.ok(labels.has('Fixture CPU') && labels.has('Fixture GPU'));
   now += 3000;
   reconnect();
   sockets[1].open();
