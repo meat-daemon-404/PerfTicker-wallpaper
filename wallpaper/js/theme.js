@@ -53,6 +53,13 @@
     mono: '"Cascadia Mono",Consolas,"Courier New",monospace'
   };
 
+  // Directional marks follow the bridge palette; status and alarm colors do not.
+  PT.changeColor = function (delta, redUp) {
+    if (delta > 0.0001) return redUp === false ? PT.C.down : PT.C.up;
+    if (delta < -0.0001) return redUp === false ? PT.C.up : PT.C.down;
+    return PT.C.flat;
+  };
+
   PT.tapeColor = function (name) {
     switch (name) {
       case 'up': return PT.C.up; case 'down': return PT.C.down;

@@ -401,7 +401,7 @@
     // 标题右侧行情摘要
     const dec = selm.decimals === undefined ? 2 : selm.decimals;
     const chg = selm.chg || 0;
-    const col = chg > 0.0001 ? C.up : chg < -0.0001 ? C.down : C.flat;
+    const col = PT.changeColor(chg, t && t.redUp);
     if (compact) {
       PT.text(ctx, PT.fmt(selm.value, dec), pad + 16, bodyY + 40, '600 15px ' + F.num, C.textHi);
       PT.text(ctx, selm.chgText || '', pad + leftW - 16, bodyY + 40, '600 12px ' + F.num, col, 'right');
@@ -411,13 +411,15 @@
     }
 
     let candles = S.connected ? S.hist : Demo.candles;
+    // 只有实际历史 K 线携带开收方向；保留 spark 占位图的原配色。
+    const redUp = S.connected && S.hist && S.hist.length ? t.redUp : undefined;
     if (S.connected && (!candles || !candles.length)) {
       // 用 tick 里的 spark 兜底成走势
       const sp = selm.spark || [];
       candles = sp.map((v, i) => ({ t: i, o: v, h: v, l: v, c: v, v: 0 }));
     }
     const chartTop = compact ? 50 : 34;
-    PT.drawCandles(ctx, { x: pad, y: bodyY + chartTop, w: leftW, h: chartH - chartTop - 8 }, candles, { decimals: dec });
+    PT.drawCandles(ctx, { x: pad, y: bodyY + chartTop, w: leftW, h: chartH - chartTop - 8 }, candles, { decimals: dec, redUp });
 
     PT.drawProcTable(ctx, { x: pad, y: bodyY + chartH + gap, w: leftW, h: procH }, S);
     if (compact) PT.drawTape(ctx, { x: pad, y: bodyY + chartH + procH + gap * 2, w: leftW, h: compactTapeH }, S);
