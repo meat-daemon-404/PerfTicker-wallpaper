@@ -109,11 +109,26 @@
     ctx.restore();
   };
 
-  PT.text = function (ctx, s, x, y, font, color, align) {
+  PT.fitText = function (ctx, name, limit) {
+    if (limit <= 0) return '';
+    if (ctx.measureText(name).width <= limit) return name;
+    const mark = '…';
+    if (ctx.measureText(mark).width > limit) return '';
+    const chars = Array.from(name);
+    let lo = 0, hi = chars.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (ctx.measureText(chars.slice(0, mid).join('') + mark).width <= limit) lo = mid;
+      else hi = mid - 1;
+    }
+    return chars.slice(0, lo).join('') + mark;
+  };
+
+  PT.text = function (ctx, s, x, y, font, color, align, maxWidth) {
     ctx.save();
     ctx.font = font; ctx.fillStyle = color; ctx.textBaseline = 'middle';
     ctx.textAlign = align || 'left';
-    ctx.fillText(s, x, y);
+    ctx.fillText(maxWidth === undefined ? s : PT.fitText(ctx, s, maxWidth), x, y);
     ctx.restore();
   };
 

@@ -196,14 +196,14 @@
     if (!rows.length) return;
     const top = r.y + 38, rowH = (r.h - 46) / rows.length;
     const maxCpu = Math.max(1, ...rows.map(p => p.cpu || 0));
+    const nameX = r.x + 16, barX = r.x + r.w * 0.52, barW = r.w * 0.28;
     for (let i = 0; i < rows.length; i++) {
       const p = rows[i];
       const y = top + i * rowH;
       const cy = y + rowH / 2;
-      PT.text(ctx, p.name || ('PID ' + p.pid), r.x + 16, cy - 6, '12px ' + F.ui, C.txt);
+      PT.text(ctx, p.name || ('PID ' + p.pid), nameX, cy - 6, '12px ' + F.ui, C.txt, 'left', barX - nameX - 6);
       PT.text(ctx, (p.mem >= 1024 ? (p.mem / 1024).toFixed(1) + 'G' : Math.round(p.mem || 0) + 'M'), r.x + 16, cy + 8, '10px ' + F.mono, C.fade);
       // 条
-      const barX = r.x + r.w * 0.52, barW = r.w * 0.28;
       PT.hBar(ctx, barX, cy - 2.5, barW, 5, (p.cpu || 0) / maxCpu, (p.cpu > 20 ? C.up : C.gold));
       PT.text(ctx, PT.fmt(p.cpu, 1) + '%', r.x + r.w - 16, cy, '600 12px ' + F.num, p.cpu > 20 ? C.up : C.txtHi2, 'right');
     }
