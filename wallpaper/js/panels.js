@@ -24,10 +24,12 @@
     PT.text(ctx, 'A 股行情终端 · 壁纸版', lx + 33, cy + 11, '11px ' + F.ui, C.dim);
 
     // 中部 CPU / GPU
+    // 握手不等于有效采样；演示时沿用演示数据中的设备名称。
+    const liveHello = S.connected && S.tick ? S.hello : null;
     const cx = r.x + r.w * 0.46;
     ctx.textAlign = 'center';
-    PT.text(ctx, (S.hello ? S.hello.cpu : (t && t.cpuName) || 'CPU'), cx, cy - 8, '600 13px ' + F.ui, C.txtHi2, 'center');
-    const gpuName = (S.hello && S.hello.gpu) || (t && t.gpu && t.gpu.name) || '图形处理器';
+    PT.text(ctx, (liveHello ? liveHello.cpu : (t && t.cpuName) || 'CPU'), cx, cy - 8, '600 13px ' + F.ui, C.txtHi2, 'center');
+    const gpuName = (liveHello && liveHello.gpu) || (t && t.gpu && t.gpu.name) || '图形处理器';
     PT.text(ctx, gpuName, cx, cy + 10, '11px ' + F.ui, C.dim, 'center');
 
     // 右侧状态 + 时钟
