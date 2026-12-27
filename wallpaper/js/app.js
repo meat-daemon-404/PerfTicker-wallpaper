@@ -304,6 +304,17 @@
   const COMPACT_MIN_W = 800, COMPACT_MIN_H = 520;
   let layout = null, scale = 1, dpr = 1;
 
+  // Wallpaper Engine sends its Performance FPS through this callback; it doesn't
+  // throttle our Canvas drawing. Sampling and bridge timers stay independent.
+  let frameMs = 1000 / 30, nextDrawAt = null;
+  const listener = window.wallpaperPropertyListener || (window.wallpaperPropertyListener = {});
+  listener.applyGeneralProperties = function (properties) {
+    const fps = properties && properties.fps;
+    if (!Number.isSafeInteger(fps) || fps <= 0 || 1000 / fps === frameMs) return;
+    frameMs = 1000 / fps;
+    nextDrawAt = null;
+  };
+
   function measureLayout(W, H) {
     const normalPad = PT.clamp(W * 0.012, 10, 26);
     const normalGap = PT.clamp(W * 0.007, 7, 16);
@@ -324,9 +335,13 @@
   }
 
   function resize() {
-    dpr = window.devicePixelRatio || 1;
+    const ratio = window.devicePixelRatio || 1;
     const cssW = window.innerWidth || document.documentElement.clientWidth;
     const cssH = window.innerHeight || document.documentElement.clientHeight;
+    if (layout && ratio === dpr && canvas.style.width === cssW + 'px' && canvas.style.height === cssH + 'px') return;
+    dpr = ratio;
+    // Resizing the backing buffer clears its pixels, even between frame deadlines.
+    nextDrawAt = null;
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
     canvas.style.width = cssW + 'px';
@@ -451,10 +466,15 @@
     }
   }
 
-  function loop() {
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (!layout || (nextDrawAt !== null && now < nextDrawAt)) return;
+    // Keep the cadence when refresh rate isn't a multiple of FPS. After a stall
+    // start a fresh period instead of replaying overdue frames.
+    nextDrawAt = nextDrawAt === null || now - nextDrawAt >= 2 * frameMs
+      ? now + frameMs : Math.max(now, nextDrawAt + frameMs);
     S.clock = Date.now();
     render();
-    requestAnimationFrame(loop);
   }
 
   /* ── 启动 ─────────────────────────────────────── */
@@ -478,6 +498,7 @@
         if (!S.base && (Date.now() / 1000 | 0) % 10 === 0) discover();
       }
     }, 1000);
+    nextDrawAt = performance.now() + frameMs;
     render();               // 立即绘制首帧，保证 headless / 隐藏页也有画面
     requestAnimationFrame(loop);
   }
