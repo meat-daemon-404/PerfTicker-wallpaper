@@ -680,6 +680,66 @@ assert.equal(depth, 0);
   assert.deepEqual(screen.draw(), live, 'No demo candles or labels can leak into a recovered live chart');
 }
 
+// The chart period, selected value and change are separate labels, even
+// when the normal desktop header has to fall back to two rows.
+for (const [w, h, live] of [
+  [1920, 1080, false], [1366, 768, false], [800, 600, false],
+  [1920, 1080, true], [650, 1080, true], [440, 1080, true], [800, 600, true],
+]) {
+  const labels = [], stack = [];
+  let paint;
+  const surface = {
+    ...ctx, font: '12px sans-serif', textAlign: 'left',
+    save() { stack.push({ font: this.font, textAlign: this.textAlign }); },
+    restore() { assert.ok(stack.length); Object.assign(this, stack.pop()); },
+    measureText(text) {
+      return { width: String(text).length * Number(this.font.match(/(\d+)px/)[1]) * 0.65 };
+    },
+    fillText(text, x, y, maxWidth) {
+      const width = Math.min(this.measureText(text).width, maxWidth === undefined ? Infinity : maxWidth);
+      labels.push({ text: String(text), y, left: this.textAlign === 'right' ? x - width :
+        this.textAlign === 'center' ? x - width / 2 : x,
+        right: this.textAlign === 'right' ? x :
+          this.textAlign === 'center' ? x + width / 2 : x + width });
+    },
+    setTransform() { labels.length = 0; },
+  };
+  const win = { ...window, innerWidth: w, innerHeight: h, PT: undefined };
+  const metric = { code: '000303', name: '句柄数', value: 12876543, decimals: 0, chgText: '+1234567' };
+  const reply = data => ({ ok: true, json: async () => data });
+  boot(vm.createContext({
+    ...context, window: win,
+    document: { ...context.document, getElementById: () => ({ style: {}, getContext: () => surface }) },
+    fetch: async url => {
+      if (!live) return { ok: false };
+      const path = new URL(url).pathname;
+      if (path === '/api/hello') return reply({ app: 'PerfTicker', selected: metric.code, periodMs: 60000 });
+      if (path === '/api/tick') return reply({ t: 1, selected: metric, periodMs: 60000 });
+      return reply({ code: metric.code, period: 60000, candles: [] });
+    },
+    WebSocket: class {},
+    setInterval() {},
+    requestAnimationFrame(fn) { paint = fn; },
+  }));
+  await new Promise(resolve => setImmediate(resolve));
+  const start = labels.findIndex(x => x.text.endsWith('  ·  K 线'));
+  assert.ok(start >= 0);
+  paint(100);
+  const i = labels.findIndex(x => x.text.endsWith('  ·  K 线'));
+  const header = labels.slice(i, i + 4);
+  assert.equal(header.length, 4);
+  assert.equal(header[1].text, live ? '60s' : '5s');
+  if (live) assert.deepEqual(header.slice(2).map(x => x.text), ['12876543', '+1234567']);
+  for (let a = 0; a < header.length; a++) {
+    for (let b = a + 1; b < header.length; b++) {
+      const l = header[a], r = header[b];
+      if (l.y === r.y) assert.ok(l.right <= r.left || r.right <= l.left,
+        `Overlapping chart labels at ${w}x${h}: ${l.text}, ${r.text}`);
+    }
+  }
+  assert.equal(stack.length, 0);
+}
+
 // A small CSS viewport is supported by Wallpaper Engine even at DPR 2.
 // Check the actual render calls, not a separately reimplemented layout.
 for (const [width, height, dpr] of [
