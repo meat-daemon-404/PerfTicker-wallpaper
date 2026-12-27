@@ -375,6 +375,29 @@
     ctx.fillRect(0, 0, W, H);
   }
 
+  // On a narrow chart, keep both labels on the same row without hiding
+  // the actual period or metric value. Canvas maxWidth only shrinks text
+  // when the measured pair cannot fit at its natural size.
+  function fitChartRow(left, right, y, leftText, leftFont, leftColor, rightText, rightFont, rightColor) {
+    const available = right - left;
+    if (available <= 0) return;
+    ctx.save();
+    ctx.font = leftFont; const aw = ctx.measureText(leftText).width;
+    ctx.font = rightFont; const bw = ctx.measureText(rightText).width;
+    const gap = Math.min(12, available * 0.1);
+    const scale = Math.min(1, (available - gap) / (aw + bw || 1));
+    ctx.textBaseline = 'middle';
+    if (aw > 0) {
+      ctx.font = leftFont; ctx.fillStyle = leftColor; ctx.textAlign = 'left';
+      ctx.fillText(leftText, left, y, aw * scale);
+    }
+    if (bw > 0) {
+      ctx.font = rightFont; ctx.fillStyle = rightColor; ctx.textAlign = 'right';
+      ctx.fillText(rightText, right, y, bw * scale);
+    }
+    ctx.restore();
+  }
+
   function render() {
     // 壁纸恢复绘制时，定时轮询可能尚未运行，不能先闪出旧读数。
     if (S.connected && !recent(lastTickAt)) clearTick();
@@ -412,17 +435,44 @@
     const t = PT.tickOf(S);
     const selm = (t && t.selected) || {};
     const chartPeriod = S.connected ? S.period : Demo.tick.periodMs;
-    PT.cardTitle(ctx, pad + 16, bodyY + 22, leftW - 32, (selm.name || '行情') + '  ·  K 线', (chartPeriod / 1000) + 's');
+    const chartTitle = (selm.name || '行情') + '  ·  K 线';
+    const periodLabel = (chartPeriod / 1000) + 's';
     // 标题右侧行情摘要
     const dec = selm.decimals === undefined ? 2 : selm.decimals;
     const chg = selm.chg || 0;
     const col = PT.changeColor(chg, t && t.redUp);
+    const value = PT.fmt(selm.value, dec), change = selm.chgText || '';
+    const left = pad + 16, right = pad + leftW - 16, headerY = bodyY + 22;
+    const valueFont = '600 15px ' + F.num, changeFont = '600 12px ' + F.num;
+    let chartTop = 34;
     if (compact) {
-      PT.text(ctx, PT.fmt(selm.value, dec), pad + 16, bodyY + 40, '600 15px ' + F.num, C.textHi);
-      PT.text(ctx, selm.chgText || '', pad + leftW - 16, bodyY + 40, '600 12px ' + F.num, col, 'right');
+      PT.cardTitle(ctx, left, headerY, leftW - 32, chartTitle, periodLabel);
+      PT.text(ctx, value, left, bodyY + 40, valueFont, C.textHi);
+      PT.text(ctx, change, right, bodyY + 40, changeFont, col, 'right');
+      chartTop = 50;
     } else {
-      PT.text(ctx, PT.fmt(selm.value, dec), pad + leftW - 96, bodyY + 22, '600 15px ' + F.num, C.textHi, 'right');
-      PT.text(ctx, selm.chgText || '', pad + leftW - 16, bodyY + 22, '600 12px ' + F.num, col, 'right');
+      // The period and change used to share the same right-aligned anchor.
+      // Reserve separate, measured space for the period, value, and change.
+      const titleFont = '600 13px ' + F.ui, periodFont = '12px ' + F.mono;
+      ctx.save();
+      ctx.font = changeFont; const changeW = ctx.measureText(change).width;
+      ctx.font = valueFont; const valueW = ctx.measureText(value).width;
+      ctx.font = periodFont; const periodW = ctx.measureText(periodLabel).width;
+      ctx.font = titleFont; const titleW = ctx.measureText(chartTitle).width;
+      ctx.restore();
+      const valueRight = right - changeW - 12;
+      const periodRight = valueRight - valueW - 12;
+      if (periodRight - periodW >= left + titleW + 12) {
+        PT.cardTitle(ctx, left, headerY, periodRight - left, chartTitle, periodLabel);
+        PT.text(ctx, value, valueRight, headerY, valueFont, C.textHi, 'right');
+        PT.text(ctx, change, right, headerY, changeFont, col, 'right');
+      } else {
+        fitChartRow(left, right, headerY, chartTitle, titleFont, C.gold,
+          periodLabel, periodFont, C.dim);
+        fitChartRow(left, right, bodyY + 40, value, valueFont, C.textHi,
+          change, changeFont, col);
+        chartTop = 50;
+      }
     }
 
     let candles = S.connected ? S.hist : Demo.candles;
@@ -433,7 +483,6 @@
       const sp = selm.spark || [];
       candles = sp.map((v, i) => ({ t: i, o: v, h: v, l: v, c: v, v: 0 }));
     }
-    const chartTop = compact ? 50 : 34;
     PT.drawCandles(ctx, { x: pad, y: bodyY + chartTop, w: leftW, h: chartH - chartTop - 8 }, candles, { decimals: dec, redUp });
 
     PT.drawProcTable(ctx, { x: pad, y: bodyY + chartH + gap, w: leftW, h: procH }, S);
