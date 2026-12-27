@@ -4,6 +4,56 @@
 
   PT.tickOf = function (S) { return (S.connected && S.tick) ? S.tick : S.demo; };
 
+  function titleStatus(ctx, x, cy, h, S, fontSize = 11, textOffset = 1) {
+    PT.rr(ctx, x, cy - h / 2, 74, h, h / 2);
+    ctx.fillStyle = S.connected ? 'rgba(0,192,139,0.14)' : 'rgba(255,169,64,0.14)'; ctx.fill();
+    ctx.strokeStyle = S.connected ? C.down : C.warn; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x + 12, cy, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = S.connected ? C.down : C.warn; ctx.fill();
+    PT.text(ctx, S.connected ? 'LIVE' : '离线演示', x + 22, cy + textOffset, '600 ' + fontSize + 'px ' + F.mono, S.connected ? C.down : C.warn);
+  }
+
+  // A narrow portrait title needs separate hardware rows, not a smaller
+  // copy of the whole desktop header. Keep the clock/status and brand
+  // together on top, and fit the complete hardware names across the card.
+  function drawPortraitTitle(ctx, r, S, cpu, gpu, clock, date) {
+    const topH = Math.min(24, Math.max(14, r.h - 33));
+    const rowH = (r.h - topH) / 3;
+    const y = r.y + topH / 2, subY = r.y + topH + rowH / 2;
+    const left = r.x + 12, right = r.x + r.w - 12, center = (left + right) / 2;
+    const icon = Math.min(22, topH - 2);
+    const small = Math.max(10, Math.min(11, Math.floor(rowH - 1)));
+    const cpuSize = Math.max(10, Math.min(13, Math.floor(rowH - 1)));
+    const clockFont = '600 ' + Math.min(22, topH - 2) + 'px ' + F.mono;
+    ctx.font = clockFont;
+    const pillX = right - ctx.measureText(clock).width - 74 - 8;
+
+    // Use Canvas maxWidth (not ellipsis) if a hardware label is unusually long.
+    function full(text, x, textY, font, color, align, available) {
+      if (available <= 0) return;
+      ctx.save();
+      ctx.font = font; ctx.fillStyle = color; ctx.textBaseline = 'middle'; ctx.textAlign = align;
+      ctx.fillText(text, x, textY, available);
+      ctx.restore();
+    }
+    ctx.fillStyle = C.gold;
+    PT.rr(ctx, left, y - icon / 2, icon, icon, 4); ctx.fill();
+    PT.text(ctx, 'P', left + icon / 2, y + 1, '700 ' + Math.min(15, icon - 2) + 'px ' + F.num, '#0a0d13', 'center');
+    full('PerfTicker', left + icon + 8, y, '700 ' + Math.min(19, topH - 2) + 'px ' + F.ui,
+      C.textHi, 'left', pillX - (left + icon + 8) - 8);
+    PT.text(ctx, 'A 股行情终端 · 壁纸版', left, subY, small + 'px ' + F.ui, C.dim);
+    full(cpu, center, subY + rowH, '600 ' + cpuSize + 'px ' + F.ui, C.txtHi2, 'center', right - left);
+    full(gpu, center, subY + 2 * rowH, small + 'px ' + F.ui, C.dim, 'center', right - left);
+    PT.text(ctx, clock, right, y, clockFont, C.textHi, 'right');
+    PT.text(ctx, date, right, subY, small + 'px ' + F.mono, C.dim, 'right');
+    const statusSize = topH < 18 ? 10 : 11;
+    ctx.font = '600 ' + statusSize + 'px ' + F.mono; ctx.textBaseline = 'middle';
+    const ink = ctx.measureText(S.connected ? 'LIVE' : '离线演示');
+    const offset = Number.isFinite(ink.actualBoundingBoxAscent) && Number.isFinite(ink.actualBoundingBoxDescent)
+      ? (ink.actualBoundingBoxAscent - ink.actualBoundingBoxDescent) / 2 : 1;
+    titleStatus(ctx, pillX, y, Math.min(20, topH - 2), S, statusSize, offset);
+  }
+
   /* 顶部标题栏 */
   PT.drawTitleBar = function (ctx, r, S, compact) {
     const t = PT.tickOf(S);
@@ -14,8 +64,41 @@
     ctx.fillStyle = g; ctx.fill();
     ctx.strokeStyle = C.line; ctx.stroke();
 
-    // 左侧品牌
     const cy = r.y + r.h / 2;
+    // 握手不等于有效采样；演示时沿用演示数据中的设备名称。
+    const liveHello = S.connected && S.tick ? S.hello : null;
+    const cpuName = liveHello ? liveHello.cpu : (t && t.cpuName) || 'CPU';
+    const gpuName = (liveHello && liveHello.gpu) || (t && t.gpu && t.gpu.name) || '图形处理器';
+    const d = new Date(S.clock || Date.now());
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    const clockText = hh + ':' + mm + ':' + ss;
+    const clockFont = '600 22px ' + F.mono;
+    const pillW = 74;
+    ctx.font = clockFont;
+    const clockW = ctx.measureText(clockText).width;
+
+    // Measure both hardware names before moving the status pill left.
+    // Reflow only the portrait header when the three groups would collide.
+    const dateText = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    if (!compact && r.w > 0) {
+      ctx.font = '700 19px ' + F.ui;
+      const brandW = ctx.measureText('PerfTicker').width;
+      ctx.font = '11px ' + F.ui;
+      const brandRight = 18 + Math.max(32 + brandW, 33 + ctx.measureText('A 股行情终端 · 壁纸版').width);
+      const gpuW = ctx.measureText(gpuName).width;
+      ctx.font = '600 13px ' + F.ui;
+      const halfHardware = Math.max(ctx.measureText(cpuName).width, gpuW) / 2;
+      if (r.w * 0.46 < brandRight + 12 + halfHardware
+          || r.w * 0.54 < 18 + clockW + pillW + 24 + halfHardware) {
+        drawPortraitTitle(ctx, r, S, cpuName, gpuName, clockText, dateText);
+        ctx.restore();
+        return;
+      }
+    }
+
+    // 左侧品牌
     const lx = r.x + 18;
     ctx.fillStyle = C.gold;
     PT.rr(ctx, lx, cy - 11, 22, 22, 6); ctx.fill();
@@ -24,36 +107,19 @@
     PT.text(ctx, 'A 股行情终端 · 壁纸版', lx + 33, cy + 11, '11px ' + F.ui, C.dim);
 
     // 中部 CPU / GPU
-    // 握手不等于有效采样；演示时沿用演示数据中的设备名称。
-    const liveHello = S.connected && S.tick ? S.hello : null;
     const cx = r.x + r.w * 0.46;
     ctx.textAlign = 'center';
-    PT.text(ctx, (liveHello ? liveHello.cpu : (t && t.cpuName) || 'CPU'), cx, cy - 8, '600 13px ' + F.ui, C.txtHi2, 'center');
-    const gpuName = (liveHello && liveHello.gpu) || (t && t.gpu && t.gpu.name) || '图形处理器';
+    PT.text(ctx, cpuName, cx, cy - 8, '600 13px ' + F.ui, C.txtHi2, 'center');
     PT.text(ctx, gpuName, cx, cy + 10, '11px ' + F.ui, C.dim, 'center');
 
     // 右侧状态 + 时钟
     const rx = r.x + r.w - 18;
-    const d = new Date(S.clock || Date.now());
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    const ss = String(d.getSeconds()).padStart(2, '0');
-    PT.text(ctx, hh + ':' + mm + ':' + ss, rx, cy - 7, '600 22px ' + F.mono, C.textHi, 'right');
-    PT.text(ctx, d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), rx, cy + 13, '10px ' + F.mono, C.dim, 'right');
+    PT.text(ctx, clockText, rx, cy - 7, clockFont, C.textHi, 'right');
+    PT.text(ctx, dateText, rx, cy + 13, '10px ' + F.mono, C.dim, 'right');
 
     // 连接状态胶囊
-    const pillW = 74, pillH = 20, pillY = cy - pillH / 2;
-    let pillX = rx - 150;
-    if (compact) {
-      ctx.font = '600 22px ' + F.mono;
-      pillX = rx - ctx.measureText(hh + ':' + mm + ':' + ss).width - pillW - 12;
-    }
-    PT.rr(ctx, pillX, pillY, pillW, pillH, pillH / 2);
-    ctx.fillStyle = S.connected ? 'rgba(0,192,139,0.14)' : 'rgba(255,169,64,0.14)'; ctx.fill();
-    ctx.strokeStyle = S.connected ? C.down : C.warn; ctx.stroke();
-    ctx.beginPath(); ctx.arc(pillX + 12, cy, 3.2, 0, Math.PI * 2);
-    ctx.fillStyle = S.connected ? C.down : C.warn; ctx.fill();
-    PT.text(ctx, S.connected ? 'LIVE' : '离线演示', pillX + 22, cy + 1, '600 11px ' + F.mono, S.connected ? C.down : C.warn);
+    const pillX = rx - clockW - pillW - 12;
+    titleStatus(ctx, pillX, cy, 20, S);
     ctx.restore();
   };
 

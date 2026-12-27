@@ -213,6 +213,62 @@ for (const w of [190, 300, 440, 650]) {
   }
 }
 
+// The clock and status pill must be independent. A narrow portrait can
+// reflow the title without clipping a long CPU/GPU name or changing the
+// ordinary compact header.
+for (const [w, h, compact] of [
+  [1900, 62, false], [780, 62, false], [620, 62, false],
+  [380, 62, false], [340, 46, false], [780, 44, true],
+]) {
+  for (const connected of [false, true]) {
+    const titleLines = [], fonts = [];
+    const titleCtx = {
+      ...ctx, font: '12px sans-serif', textAlign: 'left',
+      save() { fonts.push({ font: this.font, textAlign: this.textAlign }); },
+      restore() { assert.ok(fonts.length); Object.assign(this, fonts.pop()); },
+      measureText(text) {
+        return { width: String(text).length * Number(this.font.match(/(\d+(?:\.\d+)?)px/)[1]) * 0.6 };
+      },
+      fillText(text, x, y, maxWidth) {
+        const fontSize = Number(this.font.match(/(\d+(?:\.\d+)?)px/)[1]);
+        const natural = this.measureText(text).width;
+        const width = Math.min(natural, maxWidth === undefined ? Infinity : maxWidth);
+        const left = this.textAlign === 'right' ? x - width : this.textAlign === 'center' ? x - width / 2 : x;
+        titleLines.push({ text, left, right: left + width, x, y, fontSize, ratio: width / natural });
+      },
+    };
+    const cpu = compact ? 'Fixture CPU' : 'AMD Ryzen Threadripper PRO 7995WX 96-Core Processor';
+    const gpu = 'Fixture GPU';
+    const state = { connected, clock: 1798329600000,
+      hello: { cpu, gpu }, tick: { cpuName: cpu, gpu: { name: gpu } },
+      demo: { cpuName: 'Demo CPU', gpu: { name: 'Demo GPU' } } };
+    PT.drawTitleBar(titleCtx, { x: 10, y: 5, w, h }, state, compact);
+    assert.equal(titleLines.length, 8);
+    assert.deepEqual(titleLines.slice(3, 5).map(x => x.text),
+      connected ? [cpu, gpu] : ['Demo CPU', 'Demo GPU']);
+    const status = titleLines[7], clock = titleLines[5];
+    assert.equal(status.text, connected ? 'LIVE' : '离线演示');
+    const pillLeft = status.x - 22, pillRight = pillLeft + 74;
+    assert.ok(pillRight <= clock.left - 8 + 1e-8, 'Status overlaps clock');
+    if (titleLines[3].y < status.y) {
+      // Standard two-line title: the groups need horizontal separation.
+      assert.ok(Math.max(titleLines[3].right, titleLines[4].right) <= pillLeft - 12 + 1e-8);
+      assert.ok(Math.max(...titleLines.slice(0, 3).map(x => x.right)) <=
+        Math.min(titleLines[3].left, titleLines[4].left) - 12 + 1e-8);
+    } else {
+      // Portrait reflow: both complete hardware labels are in separate lower rows.
+      assert.ok(titleLines[3].y > titleLines[2].y && titleLines[4].y > titleLines[3].y);
+    }
+    for (const line of titleLines) {
+      assert.ok(line.left >= 10 && line.right <= 10 + w + 1e-8);
+      assert.ok(line.y >= 5 && line.y <= 5 + h);
+      assert.ok(line.fontSize >= 10 && line.ratio >= 0.8, 'Unreasonably compressed title label');
+    }
+    if (compact || w === 1900) assert.ok(titleLines[3].y < status.y);
+    assert.equal(fonts.length, 0);
+  }
+}
+
 // An OPEN socket can stop delivering ticks. Repeat the same valid sample
 // (e.g. paused acquisition), then freeze the bridge but keep rendering.
 {
