@@ -28,7 +28,7 @@ const ctx = {
 };
 const canvas = { style: {}, getContext: kind => kind === '2d' ? ctx : null };
 const window = { innerWidth: 1920, innerHeight: 1080, addEventListener() {} };
-let advance, frame;
+let advance, frame, frameTime = 0;
 const context = vm.createContext({
   window,
   document: {
@@ -38,7 +38,8 @@ const context = vm.createContext({
   // No real timers, HTTP requests, or WebSockets in this offline smoke test.
   fetch: async () => ({ ok: false }), AbortController, setTimeout() {}, clearTimeout() {},
   setInterval(fn) { advance = fn; },
-  requestAnimationFrame(fn) { frame = fn; },
+  performance: { now: () => 0 },
+  requestAnimationFrame(fn) { frame = () => fn(frameTime += 100); },
 });
 function boot(sandbox) {
   for (const src of scripts) {
@@ -60,6 +61,59 @@ frame();
 assert.ok(labels.has('MA20') && labels.has('CPU 负载') && labels.has('营收中心'));
 PT.drawCores(ctx, { x: 0, y: 0, w: 400, h: 150 }, { connected: true, tick: {} });
 assert.equal(depth, 0, 'Unbalanced Canvas save');
+
+// Replay display callbacks against the real wallpaper scripts. Count full paints,
+// not rAFs: bridge polls and the sample clock must stay outside the render limit.
+{
+  function display() {
+    let draws = 0, frame, resize, timerMs;
+    const win = { innerWidth: 320, innerHeight: 180, devicePixelRatio: 1,
+      wallpaperPropertyListener: { applyUserProperties() { return 'preserved'; } },
+      addEventListener(event, callback) { if (event === 'resize') resize = callback; } };
+    const surface = { style: {}, getContext: () => ({ ...ctx, setTransform() { draws++; } }) };
+    boot(vm.createContext({ ...context, window: win,
+      document: { ...context.document, getElementById: () => surface,
+        documentElement: { ...context.document.documentElement, clientWidth: 0, clientHeight: 0 } },
+      requestAnimationFrame(fn) { assert.equal(frame, undefined); frame = fn; },
+      setInterval(_fn, ms) { timerMs = ms; },
+    }));
+    assert.equal(draws, 1, 'Boot paints immediately, before the host settings and first rAF');
+    assert.equal(timerMs, 1000, 'Host FPS must not change the data sampling clock');
+    assert.equal(win.wallpaperPropertyListener.applyUserProperties(), 'preserved');
+    return {
+      step(stamp) { const run = frame; frame = undefined; run(stamp); return draws; },
+      set(props) { win.wallpaperPropertyListener.applyGeneralProperties(props); },
+      size(w, h, ratio) { Object.assign(win, { innerWidth: w, innerHeight: h, devicePixelRatio: ratio }); resize(); },
+      surface,
+    };
+  }
+  for (const [hz, fps] of [[144, null], [144, 10], [144, 30], [144, 60], [144, 144], [60, 120]]) {
+    const view = display();
+    if (fps) view.set({ fps });
+    let paints;
+    for (let i = 1; i <= 3 * hz; i++) paints = view.step(Math.round(i * 10000 / hz) / 10) - 1;
+    const expected = 3 * Math.min(hz, fps || 30);
+    assert.ok(Math.abs(paints - expected) <= 1, `${hz} Hz / ${fps || 'default'} FPS: ${paints} paints`);
+  }
+  const view = display();
+  view.set({ fps: 10 });
+  const counts = times => times.map(t => view.step(t));
+  assert.deepEqual(counts([3, 38, 96, 106, 160, 201, 205]), [2, 2, 2, 3, 3, 3, 4]);
+  assert.deepEqual(counts([18002, 18009, 18017, 18104]), [5, 5, 5, 6], 'No backlog after resume');
+  view.set({ fps: 60 });
+  assert.equal(view.step(18110), 7);
+  for (const properties of [null, {}, { fps: 60 }, { fps: 0 }, { fps: -1 }, { fps: NaN }]) view.set(properties);
+  assert.deepEqual(counts([18117, 18128]), [7, 8], 'Unchanged or invalid settings retain the deadline');
+  view.size(320, 180, 1);
+  assert.equal(view.step(18129), 8, 'A no-op resize must not bypass the FPS limit');
+  view.size(320, 180, 2);
+  assert.equal(view.surface.width, 640);
+  assert.equal(view.step(18130), 9, 'A backing resize must paint at the next rAF');
+  view.size(0, 0, 2);
+  assert.equal(view.step(18131), 9, 'Do not paint zero-sized buffers');
+  view.size(320, 180, 2);
+  assert.equal(view.step(18132), 10, 'Recover immediately from a zero-sized viewport');
+}
 
 // The wallpaper follows color changes in valid ticks even when sampling is paused.
 {
@@ -685,7 +739,7 @@ for (const [width, height, dpr] of [
     document: { ...context.document, documentElement: {
       ...context.document.documentElement, clientWidth: 0, clientHeight: 0,
     }, getElementById: () => preview },
-    setInterval() {}, requestAnimationFrame(fn) { paint = fn; },
+    setInterval() {}, requestAnimationFrame(fn) { paint = () => fn(frameTime += 100); },
   }));
   for (const name of ['drawTitleBar', 'drawIndexCards', 'drawCandles', 'drawProcTable',
     'drawInstrument', 'drawCores', 'drawBook', 'drawTape', 'drawEconomy']) {
